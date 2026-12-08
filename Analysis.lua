@@ -184,8 +184,21 @@ function Analysis.All()
   return cache
 end
 
+-- Pour les tooltips : on ne calcule que l'objet survolé. Passer par All() recalculait
+-- tout le marché (des milliers d'objets) au premier tooltip après chaque scan : gel d'une seconde.
+local one, oneVersion, oneRealm = {}, nil, nil
 function Analysis.Get(id)
-  return Analysis.All().byId[id]
+  local key = ns.realmKey()
+  if cache and cacheVersion == ns.dataVersion and cacheRealm == key then return cache.byId[id] end
+  if oneVersion ~= ns.dataVersion or oneRealm ~= key then
+    one, oneVersion, oneRealm = {}, ns.dataVersion, key
+  end
+  local s = one[id]
+  if s == nil then
+    s = Analysis.ItemStats(ns.realmDB(), id, History.today()) or false
+    one[id] = s
+  end
+  return s or nil
 end
 
 -- Achat chez un PNJ -> revente HV

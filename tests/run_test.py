@@ -126,13 +126,25 @@ C_AuctionHouse = {
   GetNumReplicateItems = function() return #list end,
   GetReplicateItemInfo = function(i) local a = list[i + 1]; return ITEMS[a.id][1], nil, a.count, 1, true, 1, nil, a.buyout, 1, a.buyout, 0, nil, nil, a.owner, a.owner, 0, a.id, true end,
   GetReplicateItemTimeLeft = function(i) return list[i + 1].tl - 1 end,
+  ReplicateItems = function() end,
 }
+hooksecurefunc = function(t, k, post)
+  local orig = t[k]
+  t[k] = function(...) local r = { orig(...) }; post(...); return unpack(r) end
+end
 tabs = {}
 LibStub = function() return { DoesIDExist = function() return false end, CreateTab = function(_, id, frame, text) tabs[id] = frame end } end
 fire("AUCTION_HOUSE_SHOW")
+fire("REPLICATE_ITEM_LIST_UPDATE") -- liste restée en mémoire, sans demande de scan : ignorée
+runTimers()
+C_AuctionHouse.ReplicateItems() -- scan demandé (par Auctionator)
 fire("REPLICATE_ITEM_LIST_UPDATE")
 runTimers()
 fire("REPLICATE_ITEM_LIST_UPDATE") -- doublon ignoré
+runTimers()
+advance(1800)
+fire("AUCTION_HOUSE_CLOSED")
+fire("REPLICATE_ITEM_LIST_UPDATE") -- sacs ouverts / artisanat plus tard, HV fermé : ignoré
 runTimers()
 tabs.AHLedger.scripts.OnShow(tabs.AHLedger)
 ''')

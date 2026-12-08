@@ -192,12 +192,27 @@ function Scan.StartReplicate()
   C_AuctionHouse.ReplicateItems()
 end
 
+-- On note chaque demande de scan complet, qu'elle vienne d'Auctionator ou de nous.
+-- Le client garde la liste du dernier scan en mémoire et rediffuse REPLICATE_ITEM_LIST_UPDATE
+-- dès que des infos d'objets se chargent (ouverture des sacs, artisanat…), même HV fermé :
+-- sans ce garde-fou, on relisait toute la liste à chaque fois et le jeu se figeait.
+Scan.REPLICATE_WAIT = 300 -- délai max entre la demande et l'arrivée des résultats
+function Scan.HookReplicate()
+  if Scan.replicateHooked or not (hooksecurefunc and C_AuctionHouse and C_AuctionHouse.ReplicateItems) then return end
+  hooksecurefunc(C_AuctionHouse, "ReplicateItems", function() Scan.replicateAt = time() end)
+  Scan.replicateHooked = true
+end
+ns.on("PLAYER_LOGIN", function() Scan.HookReplicate() end)
+ns.on("AUCTION_HOUSE_SHOW", function() Scan.HookReplicate() end)
+
 -- Le jeu diffuse REPLICATE_ITEM_LIST_UPDATE à tous les addons quand un scan complet
--- (lancé par Auctionator ou par nous) est prêt : on lit la liste nous-mêmes.
+-- (lancé par Auctionator ou par nous) est prêt : on lit la liste nous-mêmes, une seule fois par demande.
 ns.on("REPLICATE_ITEM_LIST_UPDATE", function()
   if Scan.running or Scan.RecentlyDone() then return end
+  if not Scan.replicateAt or time() - Scan.replicateAt > Scan.REPLICATE_WAIT then return end
   local n = C_AuctionHouse and C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetNumReplicateItems() or 0
   if n == 0 then return end
+  Scan.replicateAt = nil -- demande consommée
   Scan.running = true
   Scan.startTime = time()
   Scan.source = "Auctionator"
