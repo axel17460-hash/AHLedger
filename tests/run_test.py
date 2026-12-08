@@ -195,13 +195,24 @@ C_AuctionHouse = {
   GetNumReplicateItems = function() return #list end,
   GetReplicateItemInfo = function(i) local a = list[i + 1]; return ITEMS[a.id][1], nil, a.count, 1, true, 1, nil, a.buyout, 1, a.buyout, 0, nil, nil, a.owner, a.owner, 0, a.id, true end,
   GetReplicateItemTimeLeft = function(i) return list[i + 1].tl - 1 end,
+  ReplicateItems = function() end,
 }
+local oldHook = hooksecurefunc
+hooksecurefunc = function(t, k, post) local orig = t[k]; t[k] = function(...) orig(...); post(...) end end
+NS.Scan.HookReplicate()
+hooksecurefunc = oldHook
 tabs = {}
 LibStub = function() return { DoesIDExist = function() return false end, CreateTab = function(_, id, frame, text) tabs[id] = frame end } end
 fire("AUCTION_HOUSE_SHOW")
+fire("REPLICATE_ITEM_LIST_UPDATE") -- liste gardée en mémoire, sans demande de scan : ignorée
+runTimers()
+C_AuctionHouse.ReplicateItems() -- scan demandé (par Auctionator)
 fire("REPLICATE_ITEM_LIST_UPDATE")
 runTimers()
 fire("REPLICATE_ITEM_LIST_UPDATE") -- doublon ignoré
+runTimers()
+advance(200) -- après la protection de 2 min, avant la fin de l'attente de 5 min
+fire("REPLICATE_ITEM_LIST_UPDATE") -- demande déjà servie : ignorée
 runTimers()
 tabs.AHLedger.scripts.OnShow(tabs.AHLedger)
 ''')
@@ -3099,5 +3110,20 @@ end""")(ns)
 print("Tri Conseil :", sortc)
 assert sortc.startswith("3,2,true"), sortc
 print("OK : 1.0 phase 3 — fabrication en chaîne équilibrée, monnaie spéciale ignorée, tri Artisanat par Conseil")
+
+# Gel à la fabrication : Analysis.Get ne doit pas refaire toute l'analyse du royaume quand les
+# données viennent de changer (fabrication relevée, métier…), seulement l'objet demandé
+r = lua.eval("""function()
+  local A = NS.Analysis
+  A.Build()
+  local full = A.Get(4306)
+  NS.dataVersion = NS.dataVersion + 1
+  local one = A.Get(4306)
+  local ready = A.Ready()
+  A.Build()
+  return full ~= nil, one ~= nil, ready, one and A.Get(4306) and one.price == A.Get(4306).price
+end""")()
+assert r == (True, True, False, True), r
+print("OK : Analysis.Get calcule un seul objet sans refaire toute l'analyse")
 
 print("\nOK : tous les tests de la 1.0 (phases 1, 2, 3 et 5) passent.")
