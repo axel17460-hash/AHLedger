@@ -338,8 +338,20 @@ function Analysis.All()
   return cache
 end
 
+-- Un seul objet : si l'analyse du royaume n'est pas à jour, on ne calcule que lui (cache par objet).
+-- Passer par All() refaisait toute l'analyse (des milliers d'objets) d'un coup : à chaque
+-- fabrication (Professions.lua → Decide.RawValue), le jeu se figeait une seconde.
+local one, oneVer, oneKey = {}, nil, nil
 function Analysis.Get(id)
-  return Analysis.All().byId[id]
+  if Analysis.Ready() then return cache.byId[id] end
+  local key = ns.realmKey()
+  if oneVer ~= ns.dataVersion or oneKey ~= key then one, oneVer, oneKey = {}, ns.dataVersion, key end
+  local s = one[id]
+  if s == nil then
+    s = Analysis.ItemStats(ns.realmDB(), id, History.today()) or false
+    one[id] = s
+  end
+  return s or nil
 end
 
 -- Achat chez un PNJ -> revente HV

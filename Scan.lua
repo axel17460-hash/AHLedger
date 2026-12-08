@@ -241,12 +241,27 @@ function Scan.StartReplicate()
   C_AuctionHouse.ReplicateItems()
 end
 
+-- On note chaque demande de scan complet, qu'elle vienne d'Auctionator ou de nous (on ne fait
+-- qu'écouter l'appel, on ne le lance jamais). Le client garde la liste du dernier scan en mémoire et
+-- peut rediffuser REPLICATE_ITEM_LIST_UPDATE quand des infos d'objets se chargent (sacs, artisanat…),
+-- même HV fermée : sans ce garde-fou, on relisait toute la liste et le jeu se figeait.
+Scan.REPLICATE_WAIT = 300 -- délai max (s) entre la demande et l'arrivée des résultats
+function Scan.HookReplicate()
+  if Scan.replicateHooked or not (hooksecurefunc and C_AuctionHouse and C_AuctionHouse.ReplicateItems) then return end
+  hooksecurefunc(C_AuctionHouse, "ReplicateItems", function() Scan.replicateAt = time() end)
+  Scan.replicateHooked = true
+end
+ns.on("PLAYER_LOGIN", function() ns.safe("scan (accroche)", Scan.HookReplicate) end)
+ns.on("AUCTION_HOUSE_SHOW", function() ns.safe("scan (accroche)", Scan.HookReplicate) end)
+
 -- Le jeu diffuse REPLICATE_ITEM_LIST_UPDATE à tous les addons quand un scan complet
--- (lancé par Auctionator ou par nous) est prêt : on lit la liste nous-mêmes.
+-- (lancé par Auctionator ou par nous) est prêt : on lit la liste nous-mêmes, une fois par demande.
 ns.on("REPLICATE_ITEM_LIST_UPDATE", function()
   if Scan.running or Scan.RecentlyDone() then return end
+  if not Scan.replicateAt or time() - Scan.replicateAt > Scan.REPLICATE_WAIT then return end
   local n = C_AuctionHouse and C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetNumReplicateItems() or 0
   if n == 0 then return end
+  Scan.replicateAt = nil -- demande consommée
   Scan.running = true
   Scan.startTime = time()
   Scan.source = "Auctionator"
@@ -647,6 +662,7 @@ function Scan.Finish()
     db.lastSigs, db.sigsTime = sigs, now
   end
   db.lastScanTime = now
+  Scan.replicateAt = nil -- scan enregistré (Auctionator ou nous) : la demande est servie
   Scan.pending = nil
 
   ns.print(("Scan %sterminé : %d enchères lues%s. /ahl pour voir le classement.")
