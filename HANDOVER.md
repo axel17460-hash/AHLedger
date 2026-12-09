@@ -7,7 +7,7 @@ But de ce document : permettre à une session Claude Code qui tourne **sur le PC
 - Personnage principal : **Cyradil Beilar**, rogue elfe de la nuit niv. 39. Métiers : Travail du cuir 161/225, Dépeçage 253/300, Cuisine 174/225, Secourisme 220/225, Crochetage 89, Poisons 190.
 - Le joueur utilise **Auctionator**. Forever n'a pas l'API d'HV Classic : scans complets via l'API Retail `C_AuctionHouse.ReplicateItems`, ou en lisant le scan d'Auctionator (`Bridge.lua`).
 - Code, commentaires, interface et commits **en français**. Le joueur écrit en anglais ou en français ; réponds dans sa langue.
-- Règles Blizzard à respecter : aucune automatisation d'achat ou de vente, aucun scan sans clic du joueur, pas de pub ni de dons.
+- Règles Blizzard à respecter : aucune automatisation d'achat ou de vente (seule exception : la vente au marchand de `VentePNJ.lua`, sur clic du joueur puis confirmation, comme les addons de camelote), aucun scan sans clic du joueur, pas de pub ni de dons.
 
 ## Dépôt
 - GitHub `axel17460-hash/AHLedger`, branche de travail **`ccr-b6ab2be1-rg4weg`** (version 0.8). `main` est en retard. Ne crée pas de pull request sans demande explicite.
@@ -160,3 +160,9 @@ But de ce document : permettre à une session Claude Code qui tourne **sur le PC
 - **Panneau de détail** (`UI.detail`, `DETAIL_H` = 80 px, 5 lignes au plus, au-dessus du pied de page ; au-delà, l'infobulle de la ligne ajoute la colonne de texte entière) : `UI.DetailText(mode, e)` = 1re colonne en blanc, colonnes courtes et `more` « titre valeur », puis la colonne de texte (dernière colonne alignée à gauche) en entier, plus `MODES[m].detail(e)` si défini. Suit la ligne survolée (`UI.detailKey`, mémorisée au survol seulement, retrouvée à chaque rafraîchissement par objet + type + `seq`/`t`), sinon la première ligne affichée (elle suit la molette) ; oublié au changement de vue. L'infobulle des lignes ne recopie plus les cellules coupées.
 - Pas encore fait (dépend de la phase 4 ou de l'API de vente) : boutons [Vendre] / [Passer] dans Aujourd'hui, liste unique sacs + banque + enchères dans Mon stock, tableau continuer / lâcher et courbe du bilan dans Opérations, courbe de prix 7 j dans Marché.
 - À vérifier en jeu : le panneau tient sur 5 lignes (`SetMaxLines`) dans la fenêtre et dans l'onglet de l'HV de Daylight UI ; le nombre de lignes du tableau dans l'onglet de l'HV ; les 5 boutons d'onglet (120 px) ; le bouton Vue et les filtres du Marché ne se chevauchent pas.
+
+## Vente au PNJ hors de l'HV (09/12/2026)
+- `VentePNJ.lua` (toc après `BagMarks.lua`) : à `AUCTION_HOUSE_CLOSED`, photo par morceaux des décisions de `Decide.For` pour les objets des sacs et de la banque, dans `Prof.Char().sellSnap = { t, kinds = {[id] = action}, pnj = {[id] = {unit}}, verdicts = {[id] = kind} }`.
+- Chez un marchand : bouton sous `MerchantFrame` ; clic → `StaticPopup` de confirmation → `UseContainerItem` une case toutes les 0,2 s, seulement les cases non liées, non verrouillées, avec valeur, dont l'objet est dans `sellSnap.pnj`. Arrêt si le marchand ferme. Comme les addons de camelote : un clic du joueur, puis sa confirmation.
+- `BagMarks` : hors de l'HV, pastilles et bandes lues dans `sellSnap` (aucun calcul). Bandes allumées : un objet sans verdict du bilan prend la bande de vente « HV » ou « PNJ » (`Marks.SALE`).
+- À vérifier en jeu : `UseContainerItem` vend bien depuis un `C_Timer` sur Forever ; place du bouton avec la fenêtre du marchand de Daylight UI (sinon `MerchantFrame` absent ou caché : pas de bouton).

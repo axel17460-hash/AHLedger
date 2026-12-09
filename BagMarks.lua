@@ -1,11 +1,13 @@
 -- AHLedger - Pastilles HV / PNJ sur les cases des sacs et de la banque de Daylight UI :
--- vert = mieux à l'HV, jaune = à peu près pareil, rouge = au PNJ. Seulement HV ouverte (hors de l'HV,
--- AHLedger ne fait rien), et si l'option « bagMarks » est allumée (/ahl options).
+-- vert = mieux à l'HV, jaune = à peu près pareil, rouge = au PNJ, si l'option « bagMarks » est allumée
+-- (/ahl options). À l'HV, calculées en direct ; ailleurs (marchand…), lues dans la photo prise à ta
+-- dernière sortie de l'HV (VentePNJ.lua) : hors de l'HV, rien n'est recalculé.
 --
 -- Verdicts du bilan (bouton à bandes de couleur des sacs, ou /ahl verdicts ; éteints par défaut) :
 -- une bande en haut de la case, avec son mot, pour ce qui ne marche pas d'après tes courriers des
 -- 30 derniers jours et tes flips en cours : rouge « perte » = flip perdant, violet « stop » = ne se
--- vend pas, orange « prix » = se vend, mais tes enchères expirent (prix trop haut).
+-- vend pas, orange « prix » = se vend, mais tes enchères expirent (prix trop haut). Les autres objets
+-- prennent la bande de leur décision de vente : verte « HV » ou rouge « PNJ ».
 --
 -- Passe par l'API publique de Daylight UI : me.Paint("bagslot", …) et API.Attach (voir son API.md).
 -- Tout est dessiné sur le cadre que donne API.Attach, jamais sur les pièces de Daylight UI. Pas de
@@ -24,6 +26,11 @@ Marks.VERDICTS = {
   { kind = "loss", word = "perte", label = "flip perdant", color = { 0.92, 0.18, 0.18 } },
   { kind = "stop", word = "stop", label = "ne se vend pas", color = { 0.64, 0.32, 0.96 } },
   { kind = "price", word = "prix", label = "prix trop haut", color = { 1, 0.55, 0.1 } },
+}
+-- Bande de la décision de vente, pour les objets sans verdict du bilan
+Marks.SALE = {
+  HV = { word = "HV", color = { 0.2, 0.75, 0.2 } },
+  PNJ = { word = "PNJ", color = { 0.85, 0.2, 0.2 } },
 }
 local VERDICT = {}
 for i, v in ipairs(Marks.VERDICTS) do v.rank = i; VERDICT[v.kind] = v end
@@ -77,10 +84,12 @@ end
 
 -- Type de pastille pour un objet, ou nil
 function Marks.KindFor(itemID, bag, slot)
-  if not (itemID and Marks.on and ns.ahOpen) then return nil end
+  if not (itemID and Marks.on) then return nil end
   local mode = ns.Options.Get("bagMarks")
   if mode == "off" then return nil end
   if bound(bag, slot) then return nil end
+  -- hors de l'HV : la photo de ta dernière visite, sans rien recalculer
+  if not ns.ahOpen then return ns.VentePNJ and ns.VentePNJ.Kind(itemID) end
   local c = ns.Bags.Compare(itemID)
   return c and c.kind
 end
@@ -118,8 +127,9 @@ end
 
 -- Verdict à montrer pour un objet (option allumée), ou nil
 function Marks.VerdictFor(itemID, bag, slot)
-  if not (itemID and Marks.on and ns.ahOpen and ns.Options.Get("bagVerdicts")) then return nil end
+  if not (itemID and Marks.on and ns.Options.Get("bagVerdicts")) then return nil end
   if bound(bag, slot) then return nil end
+  if not ns.ahOpen then return ns.VentePNJ and ns.VentePNJ.Verdict(itemID) end
   return Marks.Verdicts()[itemID]
 end
 
@@ -130,6 +140,7 @@ end
 -- puis est repeinte quand tout est prêt.
 local warm = { running = false, dirty = false }
 local function verdictsReady() return verdicts ~= nil and verdictsVer == ns.dataVersion end
+Marks.VerdictsReady = verdictsReady
 
 local function needsKind()
   local mode = ns.Options.Get("bagMarks")
@@ -228,6 +239,8 @@ local function paint(slot, info)
   if m then m.item = info and info.itemID end
   local kind = info and not isBound and Marks.KindFor(info.itemID)
   local v = info and not isBound and Marks.VerdictFor(info.itemID)
+  -- pas de verdict du bilan : la bande dit où vendre (HV ou PNJ), bandes allumées
+  local sale = not v and kind and ns.Options.Get("bagVerdicts") and Marks.SALE[kind]
   if not (kind or v) then
     if m and m.dot then m.edge:Hide(); m.dot:Hide() end
     if m and m.band then m.band:Hide(); m.word:Hide() end
@@ -244,9 +257,9 @@ local function paint(slot, info)
   elseif m.dot then
     m.edge:Hide(); m.dot:Hide()
   end
-  if v then
+  local spec = v and VERDICT[v.kind] or sale
+  if spec then
     bandOf(m)
-    local spec = VERDICT[v.kind]
     m.band:SetColorTexture(spec.color[1], spec.color[2], spec.color[3], 0.85)
     m.word:SetText(spec.word)
     m.band:Show(); m.word:Show()
@@ -409,7 +422,7 @@ local function paintTool(b)
   b.icon:SetAlpha(on and 1 or 0.6)
 end
 
-local MODE_TEXT = { on = "allumées (à l'HV seulement)", off = "éteintes" }
+local MODE_TEXT = { on = "allumées (à l'HV ; ailleurs, d'après ta dernière visite)", off = "éteintes" }
 
 local function verdictTip()
   local on = ns.Options.Get("bagVerdicts")
@@ -420,6 +433,7 @@ local function verdictTip()
   for _, v in ipairs(Marks.VERDICTS) do
     GameTooltip:AddLine(("%s = %s (%s)"):format(v.word, v.label, tips[v.kind]), v.color[1], v.color[2], v.color[3], true)
   end
+  GameTooltip:AddLine("Sinon, la bande dit où vendre : HV (vert) ou PNJ (rouge). Hors de l'HV, d'après ta dernière visite.", 1, 1, 1, true)
   if not on then
     GameTooltip:AddLine("Éteints.", 0.8, 0.8, 0.8, true)
     return

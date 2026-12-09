@@ -4,7 +4,7 @@ local _, ns = ...
 local Options = {}
 ns.Options = Options
 
--- Hors de l'HV, AHLedger ne fait rien : infobulles et pastilles ne se montrent qu'à l'HV.
+-- Hors de l'HV, AHLedger ne calcule rien : infobulles à l'HV ; pastilles des sacs lues ailleurs dans la photo de ta dernière visite (VentePNJ.lua).
 -- ttAH : infobulle à l'HV ("full", "compact", "off") ; ttShift : Maj affiche le détail complet
 -- bagMarks : pastilles des sacs ("on" / "off") ; minimap : bouton sur la minicarte ; mmAngle : sa position (degrés)
 local DEFAULTS = { ttAH = "full", ttShift = true, bagMarks = "on", minimap = true }

@@ -37,5 +37,6 @@ Undercut.lua
 Bridge.lua
 Tooltip.lua
 BagMarks.lua
+VentePNJ.lua
 UI.lua
 MinimapButton.lua
