@@ -578,8 +578,9 @@ local function compute(id, n)
     if vendor > 0 then npc("ne se vend pas à l'HV")
     else d.action, d.unit, d.qty, d.reason = "Garder", 0, n, "ne se vend pas à l'HV et le marchand ne le rachète pas" end
   elseif ahNet <= vendor * Decide.VENDOR_EDGE then
-    npc(("à %s/u l'HV te laisse %s (commission et dépôts perdus déduits), le marchand paie %s tout de suite"):format(
-      money(post), ahNet > 0 and money(ahNet) or "rien", money(vendor)))
+    -- le prix du marchand est déjà sur la ligne de décision (« Vendre au PNJ : X/u ») : pas répété ici
+    npc(ahNet > 0 and ("à %s/u, l'HV ne te laisserait que %s (commission et dépôts perdus déduits)"):format(money(post), money(ahNet))
+      or ("à %s/u, l'HV ne te laisserait rien (commission et dépôts perdus déduits)"):format(money(post)))
   elseif sells.v == "unknown" then
     if vendor <= 0 or ahNet >= vendor * Decide.TEST_RATIO then
       ah("Tester", 1, "marché encore inconnu : une mise en vente le dira")
@@ -588,7 +589,7 @@ local function compute(id, n)
     end
   elseif sells.v == "slow" then
     if vendor > 0 and vendor >= ahNet * Decide.SLOW_VENDOR_SHARE then
-      npc(("se vend lentement : le marchand paie %s tout de suite, l'HV %s un jour peut-être"):format(money(vendor), money(ahNet)))
+      npc(("se vend lentement : l'HV paierait %s, un jour peut-être"):format(money(ahNet)))
     else
       ah("HV", math.max(1, math.floor((sells.rate or 0) * 2)), "se vend lentement : peu à la fois")
     end
