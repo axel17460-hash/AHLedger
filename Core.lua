@@ -136,6 +136,11 @@ end
 -- Objets dont on attend la réponse du serveur (GET_ITEM_INFO_RECEIVED)
 ns.wantInfo = {}
 
+-- Prix de rachat PNJ relus auprès du jeu dans cette session. Le prix stocké n'était jamais relu : un
+-- prix changé par le serveur depuis (Maker's Spark : 2g 50 stocké, 50s en jeu, comme TSM et
+-- Auctionator) restait faux pour toujours. Le jeu a raison : sa valeur remplace l'ancienne.
+ns.sellChecked = {}
+
 -- Métadonnées objets (nom, prix de revente PNJ), remplies au fil des scans
 function ns.rememberItem(itemId, name)
   local meta = AHLedgerDB.items[itemId]
@@ -146,16 +151,35 @@ function ns.rememberItem(itemId, name)
   -- "" est vrai en Lua : l'API Retail renvoie un nom vide tant que l'objet n'est pas en cache,
   -- on ne le stocke jamais (sinon le nom reste vide pour toujours)
   if name and name ~= "" and not meta.n then meta.n = name end
-  if not meta.s or not meta.n then
+  if not meta.s or not meta.n or not ns.sellChecked[itemId] then
     local iname, _, quality, _, _, _, _, _, _, _, sellPrice, classID = ns.GetItemInfo(itemId)
-    if sellPrice and not meta.s then
+    if sellPrice then
       meta.s = sellPrice
-      meta.q = quality
-      meta.c = classID
+      meta.q = quality or meta.q
+      meta.c = classID or meta.c
+      ns.sellChecked[itemId] = true
     end
     if iname and iname ~= "" and not meta.n then meta.n = iname end
-    if not (meta.s and meta.n) then ns.wantInfo[itemId] = true end
+    if not (meta.s and meta.n and ns.sellChecked[itemId]) then ns.wantInfo[itemId] = true end
   end
+end
+
+-- Prix de rachat PNJ à l'unité (0 si inconnu), relu auprès du jeu une fois par session. Objet pas
+-- encore en cache : un seul essai par session, on garde le prix connu et GET_ITEM_INFO_RECEIVED le
+-- met à jour (pas une demande au serveur à chaque lecture). Objet inconnu : rien n'est créé dans la base.
+ns.sellAsked = {}
+function ns.vendorSell(itemId)
+  local meta = AHLedgerDB.items[itemId]
+  if not meta then
+    local v = ns.GetItemInfo and select(11, ns.GetItemInfo(itemId))
+    return (v and v > 0) and v or 0
+  end
+  if not ns.sellChecked[itemId] and not ns.sellAsked[itemId] then
+    ns.sellAsked[itemId] = true
+    ns.rememberItem(itemId)
+  end
+  local v = meta.s
+  return (v and v > 0) and v or 0
 end
 
 -- Noms manquants (anciennes données ou objets pas encore en cache) : on les redemande au serveur
