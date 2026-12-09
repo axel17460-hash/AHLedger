@@ -306,7 +306,7 @@ function Pos.Check(force)
       if fresh and better then
         p.alert = { scan = scan, v = e.verdict, price = e.sellAt }
         n = n + 1
-        ns.print(("|cff40ff40Vends maintenant|r %d × %s à %s/u → gain %s (%s). Clic dans « Mes flips » pour le chercher."):format(
+        ns.print(("|cff40ff40Vends maintenant|r %d × %s à %s/u : gain %s (%s). Clic dans « Mes flips » pour le chercher."):format(
           e.action, e.name or ("#" .. e.id), ns.money(e.sellAt), ns.money(e.gainU * e.action), e.why))
       end
     elseif e.verdict == "undercut" then

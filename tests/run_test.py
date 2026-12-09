@@ -231,7 +231,20 @@ GameTooltip.scripts.OnTooltipSetItem(GameTooltip)
 """)
 tt = [strip(re.sub(r"\|T[^|]*\|t", "", x)) for x in lua.eval("TT").values()]
 print("\n".join(tt))
-assert tt[1] == "AHLedger" and tt[2].startswith(("Vendre", "Tester", "Attendre", "Garder", "Fabriquer")), tt
+assert tt[1].startswith("AHLedger") and tt[2].startswith(("Vendre", "Tester", "Attendre", "Garder", "Fabriquer")), tt
+# normale : la décision et sa raison, sans les chiffres que Midas ou Auctionator montrent déjà
+assert not any(x.startswith(("Ventes sûres", "En vente :", "Disparitions")) for x in tt), tt
+assert not any("scans :" in x or "→" in x for x in tt), tt
+# Maj enfoncée : tous les chiffres et les preuves
+lua.execute("""
+TT = {}
+IsShiftKeyDown = function() return true end
+GameTooltip.scripts.OnTooltipSetItem(GameTooltip)
+IsShiftKeyDown = nil
+""")
+tt = [strip(re.sub(r"\|T[^|]*\|t", "", x)) for x in lua.eval("TT").values()]
+print("\n".join(tt))
+assert tt[1] == "AHLedger", tt
 assert any(x.startswith("Ventes sûres /j (scans 0.9, ") for x in tt) and not any("Tendance" in x for x in tt), tt
 # pas de doublon avec les preuves de la décision (plus bas habituel, rachat PNJ)
 assert not any(x.startswith(("Plus bas habituel", "Rachat par le PNJ")) for x in tt), tt
@@ -656,7 +669,9 @@ lua.execute("""
 advance(10)
 TT = {}
 GameTooltip.GetItem = function() return 'Mageweave', '|Hitem:4338::::|h' end
+IsShiftKeyDown = function() return true end -- détail : les preuves de la décision
 GameTooltip.scripts.OnTooltipSetItem(GameTooltip)
+IsShiftKeyDown = nil
 """)
 tt = [strip(re.sub(r"\|T[^|]*\|t", "", x)) for x in lua.eval("TT").values()]
 print("\n".join(tt))
@@ -880,12 +895,13 @@ modes = lua.eval("""function(ns)
 end""")(ns)
 compact, shift, atAH, ahCompact, off = (strip(re.sub(r"\|T[^|]*\|t", "", m)) for m in modes[:5])
 print("Infobulle courte :\n" + compact)
-cl = compact.split("\n")
+cl = [x for x in compact.split("\n") if x.strip()]
 assert cl[0] == "AHLedger = Maj : détails" and len(cl) <= 3, cl
 assert cl[1].startswith(("Vendre", "Tester", "Attendre", "Garder", "Fabriquer")) and not any(x.startswith("Ventes sûres") for x in cl), cl
 assert "Ventes sûres /j" in shift and "Tu en as = 30" in shift, shift
-assert "Ventes sûres /j" in atAH and "Ventes sûres /j" not in ahCompact, ahCompact
-assert ahCompact.split("\n")[1].startswith(("Vendre", "Tester", "Attendre", "Garder", "Fabriquer")), ahCompact
+# normale (défaut) : pas les chiffres que Midas et Auctionator montrent déjà ; ils sont sous Maj
+assert "Ventes sûres /j" not in atAH and "Tu en as = 30" in atAH and "Ventes sûres /j" not in ahCompact, atAH
+assert [x for x in ahCompact.split("\n") if x.strip()][1].startswith(("Vendre", "Tester", "Attendre", "Garder", "Fabriquer")), ahCompact
 assert off == "", off
 assert modes[5] is None and modes[6] is not None and modes[7], modes
 print("OK : options d'infobulle et de pastilles")
@@ -2539,7 +2555,7 @@ p1b = lua.eval("""function(ns)
   ns.realmDB().snipes = { { id = 4306, profit = 500, unit = 100, vendor = 600, qty = 1 } }
   out.staleReport = ns.Export.Build()
   ns.realmDB().snipes = savedSn
-  -- infobulle : plus de ligne « Flip » ni « PNJ → HV »
+  -- infobulle : plus de ligne « Flip » ni d'achat PNJ revendu à l'HV
   local db2 = ns.realmDB()
   db2.book = db2.book or {}
   local savedBook = db2.book[4306]
@@ -2548,7 +2564,7 @@ p1b = lua.eval("""function(ns)
   GameTooltip.GetItem = function() return 'Silk', '|Hitem:4306::::|h' end
   GameTooltip.scripts.OnTooltipSetItem(GameTooltip)
   local ttFlip = false
-  for _, x in ipairs(TT) do if tostring(x):find("Flip") or tostring(x):find("PNJ → HV") then ttFlip = true end end
+  for _, x in ipairs(TT) do if tostring(x):find("Flip") or tostring(x):find("revente HV") then ttFlip = true end end
   out.ttFlip = ttFlip
   -- achat sans conseil vu : pas de flip suivi
   local P = ns.Positions.DB()

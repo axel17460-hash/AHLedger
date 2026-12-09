@@ -143,8 +143,8 @@ function Adv.Review()
       local avgAH = f and f.bought > 0 and (f.spent and f.spent / f.bought or f.avgBuy) or 0
       if r.sold + r.expired == 0 then
         e.verdict = "hold"
-        e.todo = "Suis-les dans Marché › Mes flips"
-        e.advice = ("%d achetés %s/u, pas encore revendus : suis-les dans Marché › Mes flips"):format(
+        e.todo = "Suis-les dans Mes flips (Marché)"
+        e.advice = ("%d achetés %s/u, pas encore revendus : suis-les dans Mes flips (onglet Marché)"):format(
           f.bought, money(avgAH))
       elseif e.flip and f.soldFromBuys > 0 and e.flip < 0 then
         e.verdict = "loss"
@@ -314,7 +314,7 @@ function Adv.Actions()
     elseif e.action == "Tester" then
       add({ kind = "test", id = e.id, s = e.s, qty = e.qtyNow, price = e.priceNow, gold = e.cashNow, conf = "à tester", why = e.plain, mode = "bags" })
     elseif e.action == "Fabriquer" then
-      add({ kind = "craftup", id = e.id, s = e.s, qty = d.craft.crafts, label = ("%s → %s"):format(plainName(e.id), d.craft.name),
+      add({ kind = "craftup", id = e.id, s = e.s, qty = d.craft.crafts, label = ("%s (avec %s)"):format(d.craft.name, plainName(e.id)),
             price = d.craft.post,
             gold = d.craft.total, conf = d.craft.to == "HV" and Adv.Conf(ns.Decide.Sells(d.craft.out)) or "certain",
             why = e.plain, mode = "bags" })
