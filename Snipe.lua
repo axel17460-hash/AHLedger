@@ -14,9 +14,7 @@ Snipe.MAX_KEEP = 150
 Snipe.BID_MAX_TL = 2       -- enchères (sans achat immédiat) signalées seulement si elles finissent sous 2 h
 
 local function vendorValue(id)
-  local meta = AHLedgerDB.items[id]
-  if not meta or not meta.s then ns.rememberItem(id); meta = AHLedgerDB.items[id] end
-  return meta and meta.s or 0
+  return ns.vendorSell(id)
 end
 
 -- row : { id, count, buyout, minBid, bid, minInc, tl, owner, name }

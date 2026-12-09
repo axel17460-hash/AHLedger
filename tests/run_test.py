@@ -449,6 +449,39 @@ end""")(ns)
 assert names[0] is None and names[1] == "Objet test" and names[2] == 50, names
 assert names[3] is None and names[4] >= 2, names  # "" effacé ; 99002 inconnu du mock, reste sans nom
 
+# Prix PNJ périmé (Maker's Spark : 2g 50 stocké, 50s en jeu) : le jeu a raison, relu une fois par session
+stale = lua.eval("""function(ns)
+  local real = ns.GetItemInfo
+  local calls = 0
+  ns.GetItemInfo = function(id) if id == 99003 then calls = calls + 1; return "Etincelle", nil, 2, nil, nil, nil, nil, nil, nil, nil, 5000, 15 end end
+  AHLedgerDB.items[99003] = { n = "Etincelle", s = 25000, q = 2, c = 15 }
+  ns.sellChecked[99003] = nil
+  local a = ns.Decide.VendorPrice(99003)
+  local b = ns.vendorSell(99003)
+  local stored = AHLedgerDB.items[99003].s
+  ns.GetItemInfo = function() return nil end      -- objet pas en cache : on garde le prix connu
+  AHLedgerDB.items[99004] = { n = "Autre", s = 700 }
+  local asked = 0
+  ns.GetItemInfo = function(id) if id == 99004 then asked = asked + 1 end end
+  local c = ns.vendorSell(99004)
+  for _ = 1, 20 do ns.vendorSell(99004) end         -- pas une demande au serveur par lecture
+  local want = ns.wantInfo[99004]
+  -- le serveur répond : le prix du jeu remplace l'ancien
+  ns.GetItemInfo = function(id) if id == 99004 then return "Autre", nil, 1, nil, nil, nil, nil, nil, nil, nil, 140, 7 end end
+  fire("GET_ITEM_INFO_RECEIVED", 99004, true)
+  local d = ns.vendorSell(99004)
+  -- objet inconnu de la base : prix lu, aucune entrée créée
+  local e = ns.vendorSell(99005)
+  local created = AHLedgerDB.items[99005] ~= nil
+  ns.GetItemInfo = real
+  AHLedgerDB.items[99003], AHLedgerDB.items[99004] = nil, nil
+  return a, b, stored, calls, c, want, asked, d, e, created
+end""")(ns)
+assert stale[0] == 5000 and stale[1] == 5000 and stale[2] == 5000 and stale[3] == 1, stale
+assert stale[4] == 700 and stale[5] is True and stale[6] == 1, stale
+assert stale[7] == 140 and stale[8] == 0 and stale[9] is False, stale
+print("Prix PNJ périmé relu :", tuple(stale))
+
 # Vendeurs inconnus (Forever ne donne pas les noms) : structure du marché inconnue, pas « 1 vendeur à 100 % »
 book = ns.Scan.UnpackBook("0,0|100:5;120:3")
 assert book.sellers is None and book.top is None and len(list(book.levels.values())) == 2

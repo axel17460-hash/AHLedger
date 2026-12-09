@@ -211,9 +211,9 @@ function Analysis.ItemStats(db, id, today)
   end
   s.avg7 = n > 0 and sum / n or nil
   if s.minNow and s.avg7 and s.avg7 > 0 then s.vsAvg = s.minNow / s.avg7 - 1 end
+  local vs = ns.vendorSell(id)
   local meta = AHLedgerDB.items[id]
-  if not meta or not meta.s then ns.rememberItem(id); meta = AHLedgerDB.items[id] end
-  s.vendorSell = meta and meta.s
+  s.vendorSell = meta and meta.s and vs
   s.name = meta and meta.n
   s.quality = meta and meta.q
   s.class = meta and meta.c
@@ -420,11 +420,11 @@ function Analysis.FarmZones()
     local value, best, bestVal = 0, nil, 0
     for id, q in pairs(z.loot) do
       local s = all[id]
-      local unit = s and s.netExp or (AHLedgerDB.items[id] and AHLedgerDB.items[id].s) or 0
+      local unit = s and s.netExp or ns.vendorSell(id)
       -- au-delà de ce que le marché absorbe en une journée, on valorise au prix PNJ
       local perHourQty = q / hours
       local liquid = s and s.perDay and math.min(perHourQty, s.perDay / 4) or perHourQty
-      local vsell = AHLedgerDB.items[id] and AHLedgerDB.items[id].s or 0
+      local vsell = ns.vendorSell(id)
       local v = (liquid * unit + (perHourQty - liquid) * vsell)
       value = value + v
       if v > bestVal then best, bestVal = id, v end
