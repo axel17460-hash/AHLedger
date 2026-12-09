@@ -869,7 +869,7 @@ modes = lua.eval("""function(ns)
   AHLedgerDB.opt = nil
   local markBack = ns.BagMarks.KindFor(4338)             -- par défaut : affichée à l'HV
   ns.ahOpen = false
-  markBack = markBack and ns.BagMarks.KindFor(4338) == nil and markBack   -- jamais hors de l'HV
+  markBack = markBack and ns.BagMarks.KindFor(4338) == nil and markBack   -- hors de l'HV, sans photo : rien
   ns.ahOpen = true
   AHLedgerDB.opt = { bagMarks = false }                 -- ancienne case décochée = jamais
   markBack = markBack and ns.BagMarks.KindFor(4338) == nil and markBack
@@ -3125,5 +3125,66 @@ r = lua.eval("""function()
 end""")()
 assert r == (True, True, False, True), r
 print("OK : Analysis.Get calcule un seul objet sans refaire toute l'analyse")
+
+# Vente au PNJ : photo des décisions à la sortie de l'HV, bouton chez le marchand, pastilles hors de l'HV
+r = lua.eval("""function(ns)
+  local VP, Decide, Bags, Marks = ns.VentePNJ, ns.Decide, ns.Bags, ns.BagMarks
+  local c = ns.Prof.Char()
+  local saved = { For = Decide.For, bags = c.bags, bank = c.bank, snap = c.sellSnap, C = C_Container, opt = AHLedgerDB.opt,
+                  gm = GetMoney, mf = MerchantFrame }
+  local ACT = { [7001] = "PNJ", [7002] = "HV", [7003] = "PNJ", [7004] = "Garder" }
+  Decide.For = function(id, n) local a = ACT[id]; return a and { action = a, unit = 10, vendor = 10, reason = "test" } end
+  for id = 7001, 7004 do AHLedgerDB.items[id] = { n = "Objet " .. id, s = 10 } end
+  c.bags, c.bank = { [7001] = 3, [7002] = 1, [7003] = 2, [7004] = 1 }, {}
+  -- case 1 : 7001 x2, case 2 : 7002, case 3 : 7001 x1, case 4 : 7003 liée, case 5 : 7003 verrouillée, case 6 : 7004
+  local SL = { { 7001, 2 }, { 7002, 1 }, { 7001, 1 }, { 7003, 1, true }, { 7003, 1, false, true }, { 7004, 1 } }
+  local used = {}
+  C_Container = {
+    GetContainerNumSlots = function(b) return b == 0 and #SL or 0 end,
+    GetContainerItemInfo = function(b, s) local x = b == 0 and SL[s]
+      if x then return { itemID = x[1], stackCount = x[2], isBound = x[3], isLocked = x[4] } end end,
+    UseContainerItem = function(b, s) used[#used + 1] = s; if ns.merchantOpen then SL[s] = nil end end }
+  local out = {}
+  ns.ahOpen = true
+  fire("AUCTION_HOUSE_CLOSED"); runTimers()
+  local snap = c.sellSnap
+  out.snapped = snap and snap.pnj[7001] ~= nil and snap.pnj[7003] ~= nil and snap.pnj[7002] == nil and snap.kinds[7002] == "HV"
+    and snap.kinds[7004] == nil
+  -- hors de l'HV : la pastille vient de la photo, sans calcul
+  Decide.For = function() error("ne doit pas calculer hors de l'HV") end
+  AHLedgerDB.opt = nil
+  out.kindOut = Marks.KindFor(7001)
+  out.kindHV = Marks.KindFor(7002)
+  -- chez le marchand : seulement les cases non liées, non verrouillées
+  MerchantFrame = mock()
+  fire("MERCHANT_SHOW"); runTimers()
+  local plan = VP.Plan()
+  out.plan = ("%d,%d,%d"):format(#plan.list, plan.count, plan.total)
+  out.button = VP.button ~= nil and VP.button.shown
+  VP.Sell(); runTimers()
+  out.used = table.concat(used, ",")
+  out.after = #VP.Plan().list
+  out.hidden = not VP.button.shown
+  -- marchand fermé pendant la vente : arrêt
+  SL[1], SL[3], used = { 7001, 2 }, { 7001, 1 }, {}
+  VP.Sell()
+  fire("MERCHANT_CLOSED"); runTimers()
+  out.stopped = table.concat(used, ",")
+  Decide.For, c.bags, c.bank, c.sellSnap, C_Container, AHLedgerDB.opt, GetMoney, MerchantFrame =
+    saved.For, saved.bags, saved.bank, saved.snap, saved.C, saved.opt, saved.gm, saved.mf
+  for id = 7001, 7004 do AHLedgerDB.items[id] = nil end
+  VP.button = nil
+  ns.ahOpen = false
+  ns.dataVersion = ns.dataVersion + 1
+  return out
+end""")(ns)
+r = dict(r.items())
+print("Vente au PNJ :", r)
+assert r["snapped"] is True, r
+assert r["kindOut"] == "PNJ" and r["kindHV"] == "HV", r
+assert r["plan"] == "2,1,30" and r["button"] is True, r
+assert r["used"] == "1,3" and r["after"] == 0 and r["hidden"] is True, r
+assert r["stopped"] == "1", r
+print("OK : vente au PNJ (liste gardée hors de l'HV, cases liées ou verrouillées laissées, arrêt si le marchand ferme)")
 
 print("\nOK : tous les tests de la 1.0 (phases 1, 2, 3 et 5) passent.")

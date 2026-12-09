@@ -8,7 +8,7 @@ ignore = {
   "211/_", "211/ADDON",
 }
 -- Variables globales que l'addon crée
-globals = { "AHLedgerDB", "SlashCmdList", "SLASH_AHLEDGER1", "UISpecialFrames" }
+globals = { "AHLedgerDB", "SlashCmdList", "SLASH_AHLEDGER1", "UISpecialFrames", "StaticPopupDialogs" }
 -- API du jeu lues par l'addon (Classic et Retail, selon le client)
 read_globals = {
   "_G", "CreateFrame", "UIParent", "GameTooltip", "ItemRefTooltip", "DEFAULT_CHAT_FRAME", "C_Timer", "time", "date",
@@ -34,4 +34,5 @@ read_globals = {
   "Minimap", "GetMinimapShape", "GetCursorPosition",
   "hooksecurefunc", "UIErrorsFrame",
   "BuyMerchantItem", "GetItemCount", "DoTradeSkill",
+  "UseContainerItem", "StaticPopup_Show", "MerchantFrame",
 }
