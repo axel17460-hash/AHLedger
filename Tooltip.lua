@@ -1,6 +1,10 @@
 -- AHLedger - Infobulle d'objet : la décision (que faire, à quel prix, combien) et ses preuves.
--- Rien hors de l'HV. À l'HV, version complète par défaut (les chiffres qui justifient la décision,
--- sans tendances ni signaux spéculatifs) ou courte (la décision et sa raison) ; Maj : la complète.
+-- Rien hors de l'HV. À l'HV, trois niveaux :
+--   normale (défaut) : la décision, sa raison, et seulement ce que Midas ou Auctionator ne montrent
+--     pas (tes ventes, ton stock, tes occasions de flip ou d'artisanat) ;
+--   courte : la décision et sa raison ;
+--   détail (Maj enfoncée) : tous les chiffres et les preuves (marché, scans, habituel, équilibre).
+-- Pas de flèche « → » : la police du jeu ne l'a pas (carré vide).
 local _, ns = ...
 
 -- Lignes du tooltip : { gauche, droite } ou { texte, r, g, b }. Mises en cache quelques secondes
@@ -21,7 +25,7 @@ end
 
 -- Décision en tête : verdict coloré, raison et preuves en gris, avertissements en orange
 -- (compact : le premier avertissement à la suite de la raison, 2 lignes en tout)
-local function decision(L, id, compact)
+local function decision(L, id, compact, detail)
   local n = ns.Bags.Count(id)
   local d = ns.Decide.For(id, math.max(n, 1))
   if not d then return nil, n end
@@ -33,7 +37,10 @@ local function decision(L, id, compact)
     local cc = ns.Decide.COST_COLORS[state] or WHITE
     L[#L + 1] = { cost, r = cc[1], g = cc[2], b = cc[3] }
   end
-  local why = ns.Decide.Why(d, nil, compact and 2 or nil, true)
+  -- normale : la raison et la projection, sans les preuves (« scans : … · Midas : … · jeu : … »)
+  local maxFacts = 0
+  if detail then maxFacts = nil elseif compact then maxFacts = 2 end
+  local why = ns.Decide.Why(d, nil, maxFacts, true)
   if compact and d.warn[1] then why = why .. " · |cffff9900" .. d.warn[1] .. "|r" end
   L[#L + 1] = { why, r = GRAY[1], g = GRAY[2], b = GRAY[3] }
   if not compact then
@@ -56,14 +63,14 @@ local function verdictLine(L, id)
   L[#L + 1] = { ("Bilan : %s · %s"):format(spec.label, v.why or ""), r = spec.color[1], g = spec.color[2], b = spec.color[3] }
 end
 
-local function build(id)
+local function build(id, detail)
   local db = ns.realmDB()
   local s = ns.Analysis.Get(id)
   local L = {}
   local function kv(a, b) L[#L + 1] = { a, b } end
   local function line(text, r, g, b) L[#L + 1] = { text, r = r or 1, g = g or 1, b = b or 1 } end
 
-  local d, n = decision(L, id)
+  local d, n = decision(L, id, false, detail)
   liveLine(L, id)
   if d and d.alt then line("Sinon : " .. ns.Decide.AltLine(d), 0.7, 0.7, 0.7) end
   verdictLine(L, id)
@@ -75,11 +82,12 @@ local function build(id)
   -- sa valeur brute, déjà dans la décision)
   if d and d.basis and d.basis.known > 0 then kv("Prix de revient", ns.Decide.UnitCostText(d.basis)) end
 
-  -- Les chiffres derrière la décision
+  -- Les chiffres derrière la décision (détail seulement : Midas et Auctionator montrent déjà
+  -- le prix, la quantité en vente et le rythme des ventes)
   local book = db.book and ns.Scan.UnpackBook(db.book[id])
   local qty, levels, first = bookSummary(book)
-  if qty then kv(("En vente : %d u, %d prix"):format(qty, levels), first) end
-  if s then
+  if detail and qty then kv(("En vente : %d u, %d prix"):format(qty, levels), first) end
+  if detail and s then
     local v = s.surePerDay
     local per = not v and "?" or v >= 10 and ("%.0f"):format(v) or (("%.1f"):format(v):gsub("%.0$", ""))
     if s.measured then
@@ -93,9 +101,9 @@ local function build(id)
   end
   -- déjà cité dans les preuves de la décision, sauf quand elle dit PNJ
   local usual, src, days = ns.Analysis.UsualMin(id, s)
-  if usual and not (d and d.action ~= "PNJ") then kv(("Plus bas habituel (%s, %d j)"):format(src, days), ns.money(usual)) end
+  if detail and usual and not (d and d.action ~= "PNJ") then kv(("Plus bas habituel (%s, %d j)"):format(src, days), ns.money(usual)) end
   local eqText = ns.Market and ns.Market.EqText(id)
-  if eqText and not (d and d.action ~= "PNJ") then kv("Prix auquel il part", eqText) end
+  if detail and eqText and not (d and d.action ~= "PNJ") then kv("Prix auquel il part", eqText) end
   local real = ns.Analysis.RealSales()[id]
   if real and (real.sold + real.bought + real.expired) > 0 then
     kv(("Toi, %d j (courrier)"):format(ns.Ledger.DAYS), ("%d vendus%s, %d expirés, %d achetés"):format(
@@ -103,9 +111,11 @@ local function build(id)
   end
   -- le rachat PNJ est déjà dans la décision (sa ligne ou ses preuves) : seulement s'il n'y en a pas
   local sell = ns.Decide.VendorPrice(id)
-  if sell > 0 and not d then kv("Rachat par le PNJ /u", ns.money(sell)) end
+  if detail and sell > 0 and not d then kv("Rachat par le PNJ /u", ns.money(sell)) end
   local vendor = db.vendor and db.vendor[id]
-  if vendor and vendor.p and vendor.p > 0 then
+  -- (sauf si la ligne d'achat PNJ revendu à l'HV, plus bas, le dit déjà)
+  local vfShown = vendor and s and not ns.Analysis.Stale() and ns.Analysis.VendorFlip(id, s, vendor, ns.Analysis.RealSales())
+  if detail and vendor and vendor.p and vendor.p > 0 and not (vfShown and vfShown.reliable) then
     kv("Achat chez un PNJ /u", ("%s  (%s, %s)"):format(ns.money(vendor.p), vendor.npc or "?", vendor.zone or "?"))
   end
 
@@ -113,15 +123,16 @@ local function build(id)
   if s and not ns.Analysis.Stale() then
     local f = book and ns.Analysis.FlipFor(s, book)
     if f and f.kind == "stock" then
-      line(("Flip à stocker : acheter %d jusqu'à %s, revendre %s au rebond (%d creux sur %d remontés, ~%s j) → ~+%s"):format(
+      line(("Flip à stocker : acheter %d jusqu'à %s, revendre %s au rebond (%d creux sur %d remontés, ~%s j) : ~+%s"):format(
         f.qty, ns.money(f.maxBuy), ns.money(f.resale), f.recovered, f.events, tostring(f.wait or "?"), ns.money(f.profit)), 0.4, 0.8, 1)
     elseif f then
-      line(("Flip : acheter %d jusqu'à %s, revendre tout de suite %s → +%s"):format(
+      line(("Flip : acheter %d jusqu'à %s, revendre tout de suite %s : +%s"):format(
         f.qty, ns.money(f.maxBuy), ns.money(f.resale), ns.money(f.profit)), 0.4, 1, 0.4)
     end
     local vf = vendor and ns.Analysis.VendorFlip(id, s, vendor, ns.Analysis.RealSales())
     if vf and vf.reliable then
-      line(("PNJ → HV : +%s/u net, vise ~%.0f/j"):format(ns.money(vf.margin), vf.vol), 0.4, 1, 0.4)
+      line(("Achat PNJ %s/u (%s), revente HV : +%s/u net, ~%.0f/j"):format(ns.money(vendor.p), vendor.npc or "?",
+        ns.money(vf.margin), vf.vol), 0.4, 1, 0.4)
     end
   end
 
@@ -134,7 +145,7 @@ local function build(id)
         -- moment (0 pour « Garder », bradé pour « Attendre »)
         local rc = ns.Decide.RawOrCraft(id, r)
         if rc.cost and rc.ov then
-          line(("Tu le fabriques : composants vendus bruts %s (coût %s), fabriqué %s (%s) → %s"):format(ns.money(rc.raw), ns.money(rc.cost),
+          line(("Tu le fabriques : composants vendus bruts %s (coût %s), fabriqué %s (%s) : %s"):format(ns.money(rc.raw), ns.money(rc.cost),
             ns.money(rc.craft), rc.to, rc.ok and ("fabrique : +%s"):format(ns.money(rc.gain))
               or rc.gain > 0 and ("marge faible : +%s"):format(ns.money(rc.gain))
               or ("ne fabrique pas : %s"):format(ns.money(rc.gain))), 0.6, 0.9, 1)
@@ -148,7 +159,8 @@ local function build(id)
         if r.r[id] then uses[#uses + 1] = ("%s (%d)"):format(r.n or (AHLedgerDB.items[outId] and AHLedgerDB.items[outId].n) or "?", r.r[id]) end
       end
     end
-    if #uses > 0 then
+    -- Midas dit déjà « Used in N recipes » : la liste de tes recettes seulement en détail
+    if detail and #uses > 0 then
       table.sort(uses)
       local more = #uses > 3 and (" +%d"):format(#uses - 3) or ""
       line("Composant de : " .. table.concat(uses, ", ", 1, math.min(3, #uses)) .. more, 0.6, 0.9, 1)
@@ -171,24 +183,20 @@ end
 local function addLines(tooltip, id)
   if not id or not AHLedgerDB or not ns.ahOpen then return end -- hors de l'HV : rien
   local mode = ns.Options.TooltipMode()
-  local shiftHint = mode ~= "full" and ns.Options.Get("ttShift")
+  local shiftHint = mode ~= "detail" and ns.Options.Get("ttShift")
   if mode == "off" then return end
   local now = GetTime and GetTime() or time()
   local key = mode .. ":" .. id
   local c = cache[key]
   if not (c and c.ver == ns.dataVersion and c.opt == ns.optVersion and now - c.t < 3) then
-    c = { t = now, ver = ns.dataVersion, opt = ns.optVersion, lines = mode == "compact" and buildCompact(id) or build(id) }
+    c = { t = now, ver = ns.dataVersion, opt = ns.optVersion, lines = mode == "compact" and buildCompact(id) or build(id, mode == "detail") }
     cache[key] = c
   end
   if #c.lines == 0 then return end
-  if mode == "compact" then
-    if shiftHint then
-      tooltip:AddDoubleLine("|cff33ccffAHLedger|r", "Maj : détails", 1, 1, 1, 0.5, 0.5, 0.5)
-    else
-      tooltip:AddLine("|cff33ccffAHLedger|r")
-    end
+  tooltip:AddLine(" ")
+  if shiftHint then
+    tooltip:AddDoubleLine("|cff33ccffAHLedger|r", "Maj : détails", 1, 1, 1, 0.5, 0.5, 0.5)
   else
-    tooltip:AddLine(" ")
     tooltip:AddLine("|cff33ccffAHLedger|r")
   end
   for _, l in ipairs(c.lines) do

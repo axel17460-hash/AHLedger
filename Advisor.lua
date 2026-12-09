@@ -116,6 +116,7 @@ end
 -------------------------------------------------------------------------------
 -- verdict : works (continue) | price (se vend, mais tes enchères expirent) | stop (0 vendu) |
 -- early (trop tôt) | loss (achat-revente perdant) | gain (achat-revente gagnant)
+-- e.todo : l'action en quelques mots (colonne « À faire ») ; e.advice : la phrase entière (détail, rapport)
 function Adv.Review()
   local A, D = ns.Analysis, ns.Decide
   local rows = ns.Ledger.Summary()
@@ -142,10 +143,12 @@ function Adv.Review()
       local avgAH = f and f.bought > 0 and (f.spent and f.spent / f.bought or f.avgBuy) or 0
       if r.sold + r.expired == 0 then
         e.verdict = "hold"
-        e.advice = ("%d achetés %s/u, pas encore revendus : suis-les dans Marché › Mes flips"):format(
+        e.todo = "Suis-les dans Mes flips (Marché)"
+        e.advice = ("%d achetés %s/u, pas encore revendus : suis-les dans Mes flips (onglet Marché)"):format(
           f.bought, money(avgAH))
       elseif e.flip and f.soldFromBuys > 0 and e.flip < 0 then
         e.verdict = "loss"
+        e.todo = ("N'en rachète plus à %s/u"):format(money(avgAH))
         e.advice = ("achat-revente perdant : %d achetés %s/u, revendus %s/u net : n'en rachète plus à ce prix"):format(
           f.bought, money(avgAH), money(f.avgSell or 0))
       elseif r.sold == 0 then
@@ -153,20 +156,24 @@ function Adv.Review()
         local sells = r.id and D.Sells(r.id)
         if sells and sells.v == "no" then
           e.verdict = "stop"
+          e.todo = "Arrête l'HV" .. (vendor > 0 and (" : vends au PNJ (%s/u)"):format(money(vendor)) or "")
           e.advice = ("0 vendu sur %d mises en vente (dépôts perdus ~%s) : arrête l'HV%s"):format(r.expiredN, money(e.lostDep),
             vendor > 0 and (", PNJ %s/u"):format(money(vendor)) or "")
         else
           e.verdict = "early"
+          e.todo = "Continue, à juger plus tard"
           e.advice = ("%d mise%s en vente expirée%s, aucune vendue : trop tôt pour conclure%s"):format(r.expiredN,
             r.expiredN > 1 and "s" or "", r.expiredN > 1 and "s" or "", sells and (" ; " .. sells.why) or "")
         end
       elseif (r.sellThrough or 1) >= Adv.WORKS_ST then
         e.verdict = e.flip and e.flip > 0 and "gain" or "works"
+        e.todo = ("Continue à ~%s/u"):format(money(r.avgSale or 0))
         e.advice = ("%d vendus à ~%s/u, %.0f %% de tes mises en vente partent : continue%s"):format(r.sold,
           money(r.avgSale or 0), (r.sellThrough or 1) * 100, e.flip and (" (achat-revente, stock compris : %s)"):format(money(e.flip)) or "")
       else
         e.verdict = "price"
         local post = r.id and D.PostPrice(r.id, A.Get(r.id), D.TrustedRate(A.Get(r.id)))
+        e.todo = post and ("Vise %s/u, moins à la fois"):format(money(post)) or "Mets 1c sous la moins chère"
         e.advice = ("%.0f %% seulement de tes mises en vente partent : vise %s, et moins à la fois"):format(
           (r.sellThrough or 0) * 100, post and ("%s/u (prix conseillé du dernier scan)"):format(money(post)) or "1c sous la moins chère")
       end
@@ -307,7 +314,7 @@ function Adv.Actions()
     elseif e.action == "Tester" then
       add({ kind = "test", id = e.id, s = e.s, qty = e.qtyNow, price = e.priceNow, gold = e.cashNow, conf = "à tester", why = e.plain, mode = "bags" })
     elseif e.action == "Fabriquer" then
-      add({ kind = "craftup", id = e.id, s = e.s, qty = d.craft.crafts, label = ("%s → %s"):format(plainName(e.id), d.craft.name),
+      add({ kind = "craftup", id = e.id, s = e.s, qty = d.craft.crafts, label = ("%s (avec %s)"):format(d.craft.name, plainName(e.id)),
             price = d.craft.post,
             gold = d.craft.total, conf = d.craft.to == "HV" and Adv.Conf(ns.Decide.Sells(d.craft.out)) or "certain",
             why = e.plain, mode = "bags" })

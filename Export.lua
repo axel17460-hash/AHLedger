@@ -89,11 +89,11 @@ function Export.Build()
       local odds = f.known and ("%d creux sur %d remontés, délai médian %s j, lent %s j"):format(
         f.recovered, f.events, tostring(f.wait or "?"), tostring(f.slow or "?"))
         or ("rebond inconnu (%d creux vus), quantité de test"):format(f.events or 0)
-      add("%s [à stocker] : acheter %d jusqu'à %s/u (coût %s), revendre %s/u au rebond (prix d'aujourd'hui %s/u) → espéré %s (si rebond %s, sinon %s ; ROI %.0f%%) — %s%s",
+      add("%s [à stocker] : acheter %d jusqu'à %s/u (coût %s), revendre %s/u au rebond (prix d'aujourd'hui %s/u) : espéré %s (si rebond %s, sinon %s ; ROI %.0f%%) — %s%s",
         nameOf(f.id, f.s), f.qty, g(f.maxBuy), g(f.cost), g(f.resale), g(f.resaleNow), g(f.profit), g(f.ifUp), g(f.ifDown),
         f.roi * 100, odds, f.weekday and (", meilleur jour de vente : " .. f.weekday.name) or "")
     else
-      add("%s [tout de suite] : acheter %d jusqu'à %s/u (coût %s), revendre %s/u → bénéfice %s (ROI %.0f%%, écoulé en %.1f j)",
+      add("%s [tout de suite] : acheter %d jusqu'à %s/u (coût %s), revendre %s/u : bénéfice %s (ROI %.0f%%, écoulé en %.1f j)",
         nameOf(f.id, f.s), f.qty, g(f.maxBuy), g(f.cost), g(f.resale), g(f.profit), f.roi * 100, f.days)
     end
     if f.mine then
@@ -109,7 +109,7 @@ function Export.Build()
   crafts = sorted(crafts, "daily", Export.TOP.craft)
   if #crafts == 0 then add("aucune recette relevée (ouvrir les fenêtres de métier)") end
   for _, e in ipairs(crafts) do
-    add("%s (%s, %s) : composants vendus bruts %s, coût %s, fabriqué %s (%s), bénéfice %s → %s, se vend : %s, %s ventes sûres/j, ~%s fabrications/j → %s/j", nameOf(e.id, e.s),
+    add("%s (%s, %s) : composants vendus bruts %s, coût %s, fabriqué %s (%s), bénéfice %s : %s, se vend : %s, %s ventes sûres/j, ~%s fabrications/j : %s/j", nameOf(e.id, e.s),
       ns.Prof.LABEL[e.prof] or e.prof, e.diff or "?", g(e.raw), g(e.cost), g(e.value), e.sellTo or "-",
       g(e.profit), e.ok and "fabriquer" or "ne pas fabriquer", e.sells or "?", num(e.perDay, "%.1f"), num(e.vol), g(e.daily))
   end
@@ -120,7 +120,7 @@ function Export.Build()
     if rank and maxRank and rank < maxRank then
       local p = ns.Plan.Level(prof, rank, maxRank)
       add("")
-      add("## Montée %s %d → %d%s : %d fabrications, coût net %s (négatif = gain si tout se revend), à avancer %s", ns.Prof.LABEL[prof] or prof,
+      add("## Montée %s %d à %d%s : %d fabrications, coût net %s (négatif = gain si tout se revend), à avancer %s", ns.Prof.LABEL[prof] or prof,
         p.from, p.reached, p.partial and " (plan partiel, seuils des recettes inconnus)" or "", math.ceil(p.crafts), g(p.total), g(p.outlay))
       for _, l in ipairs(ns.Plan.Describe(p)) do add("%s", l) end
     end
@@ -161,7 +161,7 @@ function Export.Build()
   end
 
   add("")
-  add("## Achat PNJ → revente HV (prouvées seulement)")
+  add("## Achat PNJ, revente HV (prouvées seulement)")
   local vf = sorted(A.VendorFlips(), "gpd", Export.TOP.vendor)
   if #vf == 0 then add(staleWhy() or "aucun") end
   for _, e in ipairs(vf) do

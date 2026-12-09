@@ -44,13 +44,13 @@ function Options.Set(key, value)
   for _, p in ipairs(panels) do p.Sync() end
 end
 
--- Mode d'infobulle à utiliser maintenant : "full", "compact" ou "off"
+-- Mode d'infobulle à utiliser maintenant : "full", "compact", "detail" (Maj enfoncée) ou "off"
 -- (hors de l'HV : toujours "off")
 function Options.TooltipMode()
   if not ns.isAHOpen() then return "off" end
   local mode = Options.Get("ttAH")
   if mode == "off" then return "off" end
-  if Options.Get("ttShift") and IsShiftKeyDown and IsShiftKeyDown() then return "full" end
+  if Options.Get("ttShift") and IsShiftKeyDown and IsShiftKeyDown() then return "detail" end
   return mode
 end
 
@@ -96,12 +96,12 @@ local function build(parent, top)
 
   title("Infobulles (à l'hôtel des ventes)")
   radio("ttAH", {
-    { "full", "Complète" },
+    { "full", "Normale : la décision, et ce que Midas ou Auctionator ne montrent pas" },
     { "compact", "Courte : HV ou PNJ, prix et tendance" },
     { "off", "Rien" },
   })
   y = y - 6
-  check("Maj (Shift) enfoncée : infobulle complète", function() return Options.Get("ttShift") end,
+  check("Maj (Shift) enfoncée : tous les chiffres et les preuves", function() return Options.Get("ttShift") end,
     function(v) Options.Set("ttShift", v) end)
   y = y - 6
   title("Sacs (à l'hôtel des ventes)")

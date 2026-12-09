@@ -1,7 +1,7 @@
 -- AHLedger - Fenêtre de classement (/ahl)
 local _, ns = ...
 
-local UI = { mode = "advice", offset = 0, cat = 1, liquidOnly = true, sortDesc = true }
+local UI = { mode = "advice", offset = 0, liquidOnly = true, sortDesc = true, filter = {}, search = "" }
 ns.UI = UI
 
 -- Gestionnaires de la fenêtre sous ns.safe : une erreur est notée (/ahl diag) sans casser l'interface
@@ -9,21 +9,47 @@ local function script(frame, event, fn)
   frame:SetScript(event, function(...) ns.safe("fenêtre", fn, ...) end)
 end
 
-local ROWS, ROW_H, WIDTH, MAX_COLS, GAP = 16, 20, 820, 9, 5
+-- lignes de 32 px (police de Daylight UI comprise) : la colonne de texte (Pourquoi, Conseil…) tient sur deux lignes au lieu d'être coupée
+local ROWS, ROW_H, WIDTH, MAX_COLS, GAP = 16, 32, 820, 9, 5
+local HEAD_H = 20 -- en-têtes au-dessus de la 1re ligne
 local MAX_ROWS = 40 -- lignes créées ; seules celles qui tiennent dans la hauteur disponible s'affichent
--- haut du tableau (en-têtes) ; l'onglet Opérations intercale au-dessus un bandeau de résumé de BAND_H px
-local TOP, BAND_H = 78, 48
+-- Haut de la fenêtre : onglets (y −30), vues de l'onglet (−54), filtres + recherche (−78), puis le
+-- tableau (en-têtes à TOP) ; l'onglet Opérations intercale au-dessus un bandeau de résumé de BAND_H px
+local TOP, BAND_H = 102, 48
+local VIEW_Y, FILTER_Y = -54, -78
+local MAX_CHIPS = 7 -- boutons de vue et de filtre créés
 -- panneau de détail sous le tableau : la ligne survolée (ou la première) en entier, plus de texte coupé
 local DETAIL_H = 80
 
-local CATS = {
-  { "Tout", nil },
-  { "Matériaux", { [7] = true } },
-  { "Consommables", { [0] = true } },
-  { "Recettes", { [9] = true } },
-  { "Équipement", { [2] = true, [4] = true } },
-  { "Mes métiers", "prof" }, -- ce que tu récoltes, fabriques, et leurs composants
+-- Filtres de chaque vue : { libellé, test } ; le premier (« Tout ») n'a pas de test. Le nombre de
+-- lignes de chaque filtre s'affiche sur son bouton.
+local function field(key, ...)
+  local set = {}
+  for _, v in ipairs({ ... }) do set[v] = true end
+  return function(e) return set[e[key]] == true end
+end
+local function class(...)
+  local set = {}
+  for _, v in ipairs({ ... }) do set[v] = true end
+  return function(e) return e.class ~= nil and set[e.class] == true end
+end
+local FILTERS = {
+  advice = { { "Tout" }, { "Vendre", field("kind", "sell", "test", "npc", "mail", "relist", "flipsell") },
+             { "Acheter", field("kind", "flip", "vendor") }, { "Fabriquer", field("kind", "craft", "craftup") },
+             { "Farm et métiers", field("kind", "farm", "level") } },
+  review = { { "Tout" }, { "À agir", field("verdict", "price", "stop", "loss") }, { "Ça marche", field("verdict", "works", "gain") },
+             { "Trop tôt", field("verdict", "early") }, { "En stock", field("verdict", "hold") } },
+  auctions = { { "Tout" }, { "À reprendre", field("verdict", "relist", "relistlater") }, { "À récupérer", field("verdict", "sold") },
+               { "À laisser", field("verdict", "keep", "wait", "npc") } },
+  positions = { { "Tout" }, { "À vendre", field("verdict", "high", "sell", "drop", "late", "undercut") },
+                { "À revoir", field("verdict", "loss") }, { "En cours", field("verdict", "wait", "listed") },
+                { "Fermés", field("verdict", "gone", "done") } },
+  market = { { "Tout" }, { "Matériaux", class(7) }, { "Conso.", class(0) }, { "Recettes", class(9) },
+             { "Équipement", class(2, 4) },
+             -- ce que tu récoltes, fabriques, et leurs composants
+             { "Mes métiers", function(e) return ns.Prof.Related()[e.id] ~= nil end } },
 }
+UI.FILTERS = FILTERS
 
 -- Conseils de « Mes flips » : libellé et ordre de tri (ce qui demande d'agir en premier)
 local POS_VERDICT = { high = "|cff40ff40Vends ! prix haut|r", sell = "|cff40ff40Vends maintenant|r",
@@ -266,7 +292,7 @@ local COL_HELP = {
   ["Prix moy./u"] = "Prix de vente moyen à l'unité.",
   ["Bilan réel"] = "L'or vraiment gagné sur cet objet : ventes de farm + gain des reventes − dépôts perdus.",
   ["Stock latent"] = "Ce que vaut au marché ce que tu as acheté et pas encore vendu, moins ce que tu l'as payé. Pas encore encaissé.",
-  ["review.Conseil"] = "Ce qu'il faut continuer ou changer.",
+  ["review.À faire"] = "Ce qu'il faut continuer ou changer. La raison entière est dans le panneau sous le tableau.",
   ["Achetés"] = "Unités achetées à l'HV sur la période (≈ : quantité d'un ancien courrier, estimée).",
   ["Payé moy./u"] = "Prix moyen payé à l'unité.",
   ["Revendus"] = "Unités achetées puis revendues. En gris : unités vendues sans les avoir achetées (farm).",
@@ -420,12 +446,14 @@ local MODES = {
       -- mêmes définitions que le bandeau : l'or gagné, puis à part ce que vaut le stock pas encore vendu
       { "Bilan réel", 76, function(e) return signed(e.real, true) end, "real", "RIGHT" },
       { "Stock latent", 70, function(e) return e.latent and signed(e.latent) or "-" end, "latent", "RIGHT" },
-      { "Conseil", 218, function(e) return e.advice or "" end, "advice" },
+      -- l'action en quelques mots, lisible dans la colonne ; la phrase entière est dans le détail
+      { "À faire", 218, function(e) return e.todo or e.advice or "" end, "rank" },
     },
     more = {
       { "Expirés", function(e) return tostring(e.expired) end },
       { "Prix moy./u", function(e) return e.avgSale and ns.money(e.avgSale) end },
     },
+    detail = function(e) return e.advice and ("|cffffd100Pourquoi :|r " .. e.advice) end,
     rows = function()
       local out = ns.Advisor.Review()
       local _, _, _, items = bilanData("review")
@@ -474,12 +502,9 @@ local MODES = {
       { "Stock (j)", function(e) return num(e.stockDays, "%.1f") end },
     },
     rows = function()
-      local out, filter = {}, CATS[UI.cat][2]
-      local rel = filter == "prof" and ns.Prof.Related() or nil
+      local out = {}
       for _, s in ipairs(ns.Analysis.All().list) do
-        local okCat = not filter or (rel and rel[s.id]) or (not rel and s.class and filter[s.class])
-        local okLiq = not UI.liquidOnly or (s.surePerDay and s.surePerDay >= 1)
-        if okCat and okLiq then out[#out + 1] = s end
+        if not UI.liquidOnly or (s.surePerDay and s.surePerDay >= 1) then out[#out + 1] = s end
       end
       return out
     end,
@@ -807,24 +832,13 @@ local MODES = {
 -- Marché (signaux, flips, achats et reventes PNJ, que farmer)
 local TABS = { "advice", "bags", "review", "craft", "market" }
 local TAB_TITLE = { advice = "Aujourd'hui", bags = "Mon stock", review = "Opérations", craft = "Artisanat", market = "Marché" }
--- Onglets à plusieurs vues : le bouton « Vue » passe de l'une à l'autre
+-- Onglets à plusieurs vues : une rangée de boutons, un par vue, sous les onglets
 local VIEWS = { bags = { "bags", "auctions" }, review = { "review", "ledger", "journal", "farm" },
                 craft = { "craft", "level" },
                 market = { "market", "flip", "positions", "vendor", "snipe", "farmwhat" } }
 local GROUP = {}
 for tab, list in pairs(VIEWS) do for _, m in ipairs(list) do GROUP[m] = tab end end
 UI.TABS, UI.VIEWS, UI.GROUP, UI.lastView = TABS, VIEWS, GROUP, {}
-
--- vue suivante (step = 1) ou précédente (-1) de l'onglet du mode
-local function stepView(mode, step)
-  local list = VIEWS[GROUP[mode]]
-  if not list then return mode end
-  for i, m in ipairs(list) do
-    if m == mode then return list[(i - 1 + step) % #list + 1] end
-  end
-  return list[1]
-end
-UI.StepView = stepView
 
 local function sortValue(e, key)
   if key == "name" then
@@ -849,7 +863,7 @@ end
 
 local function entryItem(e) return e.id or e.best end
 
-local function frameHeight() return 90 + ROWS * ROW_H + 40 + DETAIL_H end
+local function frameHeight() return TOP + HEAD_H + ROWS * ROW_H + 40 + DETAIL_H end
 
 -- Détail d'une ligne : chaque colonne courte puis les chiffres sans colonne (« more ») sur une ligne,
 -- et la colonne de texte (Pourquoi, Conseil, Signaux…) en entier en dessous. Les couleurs des
@@ -906,6 +920,20 @@ function UI.ShowDetail(e, remember)
   UI.detail.text:SetText(e and UI.DetailText(UI.mode, e) or "")
 end
 
+-- Donne au bouton la largeur de son libellé (mesurée si le jeu la donne, estimée sinon)
+local function fitButton(b, text, minW)
+  b:SetText(text)
+  local fs = b.text or (b.GetFontString and b:GetFontString())
+  local w = fs and fs.GetStringWidth and fs:GetStringWidth()
+  if type(w) ~= "number" or w <= 0 then
+    local plainText = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[\128-\191]", "")
+    w = #plainText * 6.5
+  end
+  w = math.max(minW or 0, math.floor(w + 22))
+  b:SetWidth(w)
+  return w
+end
+
 function UI.Build()
   if UI.frame then return end
   local Look = ns.Look
@@ -931,30 +959,70 @@ function UI.Build()
     x = x + 124
   end
 
-  -- Filtres (onglet Marché)
-  UI.catButton = Look.Button(f, "", 140, 22)
-  UI.catButton:SetPoint("TOPRIGHT", -134, -54)
-  -- clic gauche : catégorie suivante ; clic droit : précédente
-  if UI.catButton.RegisterForClicks then UI.catButton:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
-  script(UI.catButton, "OnClick", function(_, button)
-    local step = button == "RightButton" and -2 or 0
-    UI.cat = (UI.cat + step) % #CATS + 1
-    UI.offset = 0
-    UI.Refresh()
-  end)
-  script(UI.catButton, "OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-    GameTooltip:AddLine("Catégorie")
-    for i, c in ipairs(CATS) do
-      local on = i == UI.cat
-      GameTooltip:AddLine((on and "> " or "   ") .. c[1], on and 1 or 0.7, on and 0.82 or 0.7, on and 0 or 0.7)
+  -- Vues de l'onglet : un bouton par vue (avant : un seul bouton « Vue » qu'il fallait faire tourner)
+  UI.viewTabs = {}
+  for i = 1, MAX_CHIPS do
+    local b = Look.Button(f, "", 90, 20)
+    script(b, "OnClick", function(self) if self.mode then UI.SetMode(self.mode) end end)
+    script(b, "OnEnter", function(self)
+      local m = self.mode and MODES[self.mode]
+      if not m then return end
+      GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+      GameTooltip:AddLine(m.view or m.title)
+      if type(m.help) == "string" then GameTooltip:AddLine(m.help, 1, 1, 1, true) end
+      GameTooltip:Show()
+    end)
+    script(b, "OnLeave", function() GameTooltip:Hide() end)
+    b:Hide()
+    UI.viewTabs[i] = b
+  end
+
+  -- Filtres de la vue : un bouton par filtre, avec son nombre de lignes ; le filtre choisi est
+  -- gardé par vue
+  UI.chips = {}
+  for i = 1, MAX_CHIPS do
+    local b = Look.Button(f, "", 80, 20)
+    b.index = i
+    script(b, "OnClick", function(self)
+      UI.filter[UI.mode] = self.index
+      UI.offset = 0
+      UI.detailKey = nil
+      UI.Refresh()
+    end)
+    b:Hide()
+    UI.chips[i] = b
+  end
+
+  -- Recherche par nom, dans toutes les vues
+  local search = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
+  search:SetSize(150, 20)
+  search:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, FILTER_Y)
+  if search.SetAutoFocus then search:SetAutoFocus(false) end
+  if search.SetMaxLetters then search:SetMaxLetters(40) end
+  search.hint = Look.Text(search, "small", "OFF", "GameFontDisableSmall")
+  search.hint:SetPoint("LEFT", search, "LEFT", 4, 0)
+  search.hint:SetText("Rechercher un objet…")
+  script(search, "OnTextChanged", function(self)
+    local t = self:GetText() or ""
+    if t == "" then self.hint:Show() else self.hint:Hide() end
+    t = UI.Lower(t):gsub("^%s+", ""):gsub("%s+$", "")
+    if t ~= UI.search then
+      UI.search = t
+      UI.offset = 0
+      UI.Refresh()
     end
-    GameTooltip:AddLine("Clic : suivante · clic droit : précédente", 0.5, 0.8, 1)
-    GameTooltip:Show()
   end)
-  script(UI.catButton, "OnLeave", function() GameTooltip:Hide() end)
-  UI.liqButton = Look.Button(f, "", 118, 22)
-  UI.liqButton:SetPoint("TOPRIGHT", -14, -54)
+  script(search, "OnEscapePressed", function(self)
+    self:SetText("")
+    self:ClearFocus()
+  end)
+  script(search, "OnEnterPressed", function(self) self:ClearFocus() end)
+  UI.searchBox = search
+
+  -- Volume (vue Signaux du Marché), à droite de la rangée des vues : la rangée des filtres est
+  -- prise par les catégories
+  UI.liqButton = Look.Button(f, "", 118, 20)
+  UI.liqButton:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, VIEW_Y)
   script(UI.liqButton, "OnClick", function()
     UI.liquidOnly = not UI.liquidOnly
     UI.offset = 0
@@ -968,27 +1036,9 @@ function UI.Build()
   end)
   script(UI.liqButton, "OnLeave", function() GameTooltip:Hide() end)
 
-  UI.viewButton = Look.Button(f, "", 180, 22)
-  UI.viewButton:SetPoint("TOPRIGHT", -14, -54)
-  if UI.viewButton.RegisterForClicks then UI.viewButton:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
-  script(UI.viewButton, "OnClick", function(_, button)
-    UI.SetMode(stepView(UI.mode, button == "RightButton" and -1 or 1))
-  end)
-  script(UI.viewButton, "OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-    GameTooltip:AddLine("Vues de l'onglet")
-    for _, m in ipairs(VIEWS[GROUP[UI.mode]] or {}) do
-      local on = m == UI.mode
-      GameTooltip:AddLine((on and "> " or "   ") .. (MODES[m].view or MODES[m].title), on and 1 or 0.7, on and 0.82 or 0.7, on and 0 or 0.7)
-    end
-    GameTooltip:AddLine("Clic : suivante · clic droit : précédente", 0.5, 0.8, 1)
-    GameTooltip:Show()
-  end)
-  script(UI.viewButton, "OnLeave", function() GameTooltip:Hide() end)
-
   -- Période du Bilan : 30 j, 7 j, aujourd'hui
-  UI.periodButton = Look.Button(f, "", 116, 22)
-  UI.periodButton:SetPoint("TOPRIGHT", UI.viewButton, "TOPLEFT", -6, 0)
+  UI.periodButton = Look.Button(f, "", 116, 20)
+  UI.periodButton:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, VIEW_Y)
   if UI.periodButton.RegisterForClicks then UI.periodButton:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
   script(UI.periodButton, "OnClick", function(_, button)
     local i = 1
@@ -1173,7 +1223,8 @@ function UI.Build()
   local dbg = detail:CreateTexture(nil, "BACKGROUND")
   dbg:SetAllPoints()
   dbg:SetColorTexture(1, 1, 1, 0.05)
-  detail.text = Look.Text(detail, "small", "TEXT", "GameFontHighlightSmall")
+  -- un cran plus grand que le tableau : c'est là qu'on lit les raisons en entier
+  detail.text = Look.Text(detail, "body", "TEXT", "GameFontHighlight")
   detail.text:SetPoint("TOPLEFT", detail, "TOPLEFT", 6, -4)
   detail.text:SetPoint("BOTTOMRIGHT", detail, "BOTTOMRIGHT", -6, 4)
   detail.text:SetJustifyH("LEFT")
@@ -1222,8 +1273,8 @@ function UI.SetMode(mode)
   if MODES[mode].band then UI.band:Show() else UI.band:Hide() end
   for r, row in ipairs(UI.rows) do
     row:ClearAllPoints()
-    row:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 14, -top - r * ROW_H)
-    row:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", -14, -top - r * ROW_H)
+    row:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 14, -top - HEAD_H - (r - 1) * ROW_H)
+    row:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", -14, -top - HEAD_H - (r - 1) * ROW_H)
   end
   UI.empty:ClearAllPoints()
   UI.empty:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 40, -top - 3 * ROW_H)
@@ -1247,6 +1298,9 @@ function UI.SetMode(mode)
         fs:SetPoint("LEFT", row, "LEFT", x - 14, 0)
         if stretch then fs:SetPoint("RIGHT", row, "RIGHT", -4, 0) else fs:SetWidth(col[2] - 4) end
         fs:SetJustifyH(col[5] or "LEFT")
+        -- la colonne de texte passe à la ligne (deux lignes au plus) ; les autres restent sur une ligne
+        fs:SetWordWrap(stretch)
+        if fs.SetMaxLines then fs:SetMaxLines(stretch and 2 or 1) end
         fs:Show()
       end
       x = x + col[2] + GAP
@@ -1255,57 +1309,124 @@ function UI.SetMode(mode)
       for _, row in ipairs(UI.rows) do row.cells[i]:SetText(""); row.cells[i]:Hide() end
     end
   end
-  local isMarket = mode == "market"
-  if isMarket then UI.catButton:Show(); UI.liqButton:Show() else UI.catButton:Hide(); UI.liqButton:Hide() end
-  local isCraft = GROUP[mode] ~= nil
-  -- Marché : le bouton Vue se range à gauche des filtres (catégorie, volume) de la vue Signaux
-  UI.viewButton:ClearAllPoints()
-  if isMarket then
-    UI.viewButton:SetPoint("TOPRIGHT", UI.catButton, "TOPLEFT", -6, 0)
-  else
-    UI.viewButton:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", -14, -54)
-  end
-  if isCraft then
-    UI.viewButton:Show()
-    local list = VIEWS[GROUP[mode]]
-    local i = 1
-    for k, m in ipairs(list) do if m == mode then i = k end end
-    UI.viewButton:SetText(("Vue : %s (%d/%d)"):format(MODES[mode].view or MODES[mode].title, i, #list))
-  else
-    UI.viewButton:Hide()
+  -- Vues de l'onglet : un bouton par vue, la vue affichée en surbrillance
+  local views = GROUP[mode] and VIEWS[GROUP[mode]] or {}
+  local vx = 14
+  for i, b in ipairs(UI.viewTabs) do
+    local m = views[i]
+    if m and #views > 1 then
+      b.mode = m
+      local w = fitButton(b, MODES[m].view or MODES[m].title, 70)
+      b:ClearAllPoints()
+      b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", vx, VIEW_Y)
+      ns.Look.Selected(b, m == mode)
+      b:Show()
+      vx = vx + w + 4
+    else
+      b.mode = nil
+      b:Hide()
+    end
   end
   local hasPeriod = mode == "ledger" or mode == "journal"
   if hasPeriod then UI.periodButton:Show() else UI.periodButton:Hide() end
-  -- l'aide s'arrête avant les boutons de filtre, quelle que soit la largeur de l'onglet qui l'accueille
+  if mode == "market" then UI.liqButton:Show() else UI.liqButton:Hide() end
+  -- filtres : placés au rafraîchissement (leur libellé porte le nombre de lignes)
+  local filters = FILTERS[mode]
+  for i, b in ipairs(UI.chips) do if not (filters and filters[i]) then b:Hide() end end
+  -- l'aide (une ligne, entière au survol) : sur la rangée des vues pour un onglet sans vues, sinon
+  -- sur la rangée des filtres, après eux et avant la recherche
   local z = UI.helpZone
   z:ClearAllPoints()
-  z:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 14, -56)
-  if isMarket then
-    z:SetPoint("TOPRIGHT", UI.viewButton, "TOPLEFT", -10, -2)
-  elseif hasPeriod then
-    z:SetPoint("TOPRIGHT", UI.periodButton, "TOPLEFT", -10, -2)
-  elseif isCraft then
-    z:SetPoint("TOPRIGHT", UI.viewButton, "TOPLEFT", -10, -2)
+  z:Show()
+  if vx == 14 then
+    z:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 14, VIEW_Y - 2)
+    z:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", -14, VIEW_Y - 2)
+    UI.helpOnFilters = false
   else
-    z:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", -14, -56)
+    UI.helpOnFilters = true
+    z:SetPoint("TOPRIGHT", UI.searchBox, "TOPLEFT", -10, -2)
+    z:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 14, FILTER_Y - 2) -- recalé après les filtres au rafraîchissement
   end
   UI.Refresh()
 end
 
 -- Nombre de lignes qui tiennent dans la hauteur du contenu (plus grande dans l'onglet de l'HV de
--- Daylight UI que dans la fenêtre d'AHLedger). La ligne r occupe de top + r × 20 à top + (r + 1) × 20 px
--- depuis le haut (top = 78, plus le bandeau du Bilan) ; le pied de page prend les 36 derniers pixels,
+-- Daylight UI que dans la fenêtre d'AHLedger). La ligne r occupe de top + 20 + (r − 1) × 32 à
+-- top + 20 + r × 32 px depuis le haut (top = 102, plus le bandeau du Bilan) ; le pied de page prend les 36 derniers pixels,
 -- le panneau de détail les DETAIL_H pixels au-dessus.
 function UI.VisibleRows()
   local h = UI.content and UI.content:GetHeight()
   if type(h) ~= "number" or h <= 0 then return ROWS end
-  return math.max(1, math.min(MAX_ROWS, math.floor((h - (UI.top or TOP) - 36 - DETAIL_H) / ROW_H) - 1))
+  return math.max(1, math.min(MAX_ROWS, math.floor((h - (UI.top or TOP) - HEAD_H - 36 - DETAIL_H) / ROW_H)))
+end
+
+-- Minuscules, y compris les majuscules accentuées (string.lower ne connaît que l'ASCII)
+local UPPER = { ["À"] = "à", ["Â"] = "â", ["Ç"] = "ç", ["É"] = "é", ["È"] = "è", ["Ê"] = "ê", ["Î"] = "î", ["Ô"] = "ô", ["Û"] = "û" }
+function UI.Lower(t)
+  t = t:lower()
+  for up, low in pairs(UPPER) do t = t:gsub(up, low) end
+  return t
+end
+
+-- Nom d'une ligne pour la recherche (objet, sinon libellé ou zone)
+local function searchName(e)
+  local id = e.id or e.best
+  local meta = id and AHLedgerDB.items[id]
+  return UI.Lower((meta and meta.n) or e.name or e.label or e.zone or "")
+end
+
+-- Recherche puis filtre de la vue ; met à jour les boutons de filtre (nombre de lignes de chacun)
+function UI.ApplyFilters(mode, rows)
+  if UI.search ~= "" then
+    local kept = {}
+    for _, e in ipairs(rows) do
+      if searchName(e):find(UI.search, 1, true) then kept[#kept + 1] = e end
+    end
+    rows = kept
+  end
+  local filters = FILTERS[mode]
+  if not filters then return rows end
+  local pick = UI.filter[mode] or 1
+  if not filters[pick] then pick = 1 end
+  local out, x = {}, 14
+  for i, def in ipairs(filters) do
+    local n = 0
+    for _, e in ipairs(rows) do
+      local ok = not def[2] or def[2](e)
+      if ok then n = n + 1 end
+      if ok and i == pick then out[#out + 1] = e end
+    end
+    local b = UI.chips and UI.chips[i]
+    if b then
+      -- « Tout » sans nombre (il est au pied de page) : la place va aux autres filtres
+      local w = fitButton(b, def[2] and ("%s  %d"):format(def[1], n) or def[1], 50)
+      -- jamais sous la recherche : un filtre qui ne tient pas est caché (sauf le filtre choisi)
+      local cw = UI.content.GetWidth and UI.content:GetWidth()
+      if type(cw) ~= "number" or cw <= 0 then cw = WIDTH end
+      if x + w > cw - 16 - 150 - 10 and i ~= pick then
+        b:Hide()
+      else
+        b:ClearAllPoints()
+        b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", x, FILTER_Y)
+        ns.Look.Selected(b, i == pick)
+        b:Show()
+        x = x + w + 4
+      end
+    end
+  end
+  if UI.helpOnFilters and UI.helpZone then
+    local cw = UI.content.GetWidth and UI.content:GetWidth()
+    if type(cw) ~= "number" or cw <= 0 then cw = WIDTH end
+    UI.helpZone:SetPoint("TOPLEFT", UI.content, "TOPLEFT", x + 6, FILTER_Y - 2)
+    -- plus de place pour l'aide entre les filtres et la recherche : cachée (le survol des vues la donne)
+    if x + 6 + 40 >= cw - 176 then UI.helpZone:Hide() else UI.helpZone:Show() end
+  end
+  return out
 end
 
 function UI.Refresh()
   if not UI.frame then return end
   local m = MODES[UI.mode]
-  UI.catButton:SetText("Catégorie : " .. CATS[UI.cat][1])
   UI.liqButton:SetText(UI.liquidOnly and "Volume : 1+/jour" or "Volume : tous")
   local _, _, plabel = UI.PeriodArgs(UI.mode)
   UI.periodButton:SetText("Période : " .. plabel)
@@ -1357,7 +1478,8 @@ function UI.Refresh()
     end
   end
 
-  local data = m.rows()
+  local all = m.rows()
+  local data = UI.ApplyFilters(UI.mode, all)
   sortRows(data, UI.sortKey, UI.sortDesc)
   local shown = UI.VisibleRows()
   UI.offset = math.min(UI.offset, math.max(0, #data - shown))
@@ -1380,7 +1502,11 @@ function UI.Refresh()
   UI.ShowDetail(pick or data[UI.offset + 1])
 
   local db = ns.realmDB()
-  if #data == 0 then
+  if #data == 0 and #all > 0 then
+    UI.empty:SetText(("Aucune ligne pour ce filtre%s (%d en tout). Choisis « Tout » ou efface la recherche."):format(
+      UI.search ~= "" and (" et la recherche « " .. UI.search .. " »") or "", #all))
+    UI.empty:Show()
+  elseif #data == 0 then
     local text = EMPTY[UI.mode] or ""
     if NEEDS_SCAN[UI.mode] and not db.lastScanTime then text = NO_SCAN
     elseif BUYS[UI.mode] and ns.Analysis.Stale() then text = staleText() end
