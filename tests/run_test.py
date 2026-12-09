@@ -947,8 +947,8 @@ print("OK : fabriquer seulement vers un objet qui se vend")
 # Fenêtre : position dans la liste au pied de page, tableau vide expliqué, flèche de tri
 ui = lua.eval("""function(ns)
   local UI = ns.UI
-  UI.liquidOnly, UI.cat = false, 1
-  UI.content.GetHeight = function() return 78 + 36 + 80 + 5 * 20 end -- 4 lignes visibles (80 = panneau de détail)
+  UI.liquidOnly, UI.filter.market = false, 1
+  UI.content.GetHeight = function() return 102 + 36 + 80 + 5 * 20 end -- 4 lignes visibles (80 = panneau de détail)
   UI.SetMode("market")
   local footer, emptyHidden = UI.footer.text, not UI.empty.shown
   local realFlips = ns.Analysis.Flips
@@ -1296,11 +1296,12 @@ nav = lua.eval("""function(ns)
   local help = UI.helpText
   UI.SetMode("review")
   local v1 = UI.mode
-  UI.viewButton.scripts.OnClick(UI.viewButton, "LeftButton")
+  -- un bouton par vue sous les onglets
+  UI.viewTabs[2].scripts.OnClick(UI.viewTabs[2], "LeftButton")
   local v2 = UI.mode
-  UI.viewButton.scripts.OnClick(UI.viewButton, "LeftButton")
+  UI.viewTabs[3].scripts.OnClick(UI.viewTabs[3], "LeftButton")
   local v3 = UI.mode
-  UI.viewButton.scripts.OnClick(UI.viewButton, "RightButton")
+  UI.viewTabs[2].scripts.OnClick(UI.viewTabs[2], "LeftButton")
   local v4 = UI.mode
   UI.SetMode("advice")
   UI.modeButtons.review.scripts.OnClick(UI.modeButtons.review)
@@ -1315,6 +1316,77 @@ assert nav[1].startswith("À encaisser"), nav
 assert nav[2:7] == ("review", "ledger", "journal", "ledger", "ledger"), nav
 assert nav[7] == 5 and nav[8] == "Marché", nav
 print("OK : 5 onglets orientés décision (Aujourd'hui, Mon stock, Opérations, Artisanat, Marché)")
+
+# Lisibilité : colonne « À faire » courte (phrase entière dans le détail), filtres avec leur nombre, recherche
+flt = lua.eval("""function(ns)
+  local UI = ns.UI
+  local realReview = ns.Advisor.Review
+  ns.Advisor.Review = function()
+    return {
+      { id = 2589, verdict = "early", todo = "Continue, à juger plus tard", advice = "1 mise en vente expirée, aucune vendue : trop tôt pour conclure", net = 0, lostDep = 0, impact = 1 },
+      { id = 4306, verdict = "stop", todo = "Arrête l'HV", advice = "0 vendu sur 4 mises en vente : arrête l'HV", net = -50, lostDep = 0, impact = 50 },
+      { id = 929, verdict = "works", todo = "Continue à ~1s/u", advice = "5 vendus : continue", net = 500, lostDep = 0, impact = 500 },
+      { id = 4338, verdict = "price", todo = "Vise 2s/u, moins à la fois", advice = "20 % seulement partent", net = 10, lostDep = 0, impact = 10 },
+    }
+  end
+  UI.content.GetHeight = function() return 102 + 48 + 36 + 80 + 12 * 20 end
+  UI.search, UI.filter.review = "", nil
+  UI.SetMode("review")
+  local function shown()
+    local n = 0
+    for _, r in ipairs(UI.rows) do if r.shown and r.entry then n = n + 1 end end
+    return n
+  end
+  local t2 = UI.chips[2].text
+  local all, chip2 = shown(), type(t2) == "table" and t2.text or t2
+  local cell = UI.rows[1].cells[7].text
+  local detail = UI.detail.text.text
+  UI.chips[2].scripts.OnClick(UI.chips[2])           -- « À agir » : stop et price
+  local act = shown()
+  UI.SetMode("ledger"); UI.SetMode("review")          -- le filtre reste choisi pour la vue
+  local kept = shown()
+  UI.chips[1].scripts.OnClick(UI.chips[1])
+  UI.searchBox:SetText("silk"); UI.searchBox.scripts.OnTextChanged(UI.searchBox)
+  local found = shown()
+  UI.chips[4].scripts.OnClick(UI.chips[4])            -- « Trop tôt » + « silk » : rien
+  local none, emptyText = shown(), UI.empty.text
+  UI.searchBox:SetText(""); UI.searchBox.scripts.OnTextChanged(UI.searchBox)
+  UI.filter.review = nil
+  ns.Advisor.Review = realReview
+  UI.content.GetHeight = nil
+  return all, chip2, cell, detail, act, kept, found, none, emptyText
+end""")(ns)
+print("Filtres :", flt[0], strip(flt[1]), "|", strip(flt[2]), "|", flt[4:8], strip(flt[8]))
+assert flt[0] == 4 and strip(flt[1]) == "À agir  2", flt
+assert strip(flt[2]) == "Arrête l'HV", flt  # tri par verdict : « Ne marche pas » en premier
+assert "Pourquoi : 0 vendu sur 4" in strip(flt[3]), flt[3]
+assert flt[4:8] == (2, 2, 1, 0) and "Aucune ligne pour ce filtre" in flt[8], flt
+print("OK : colonne « À faire » courte, filtres comptés et gardés par vue, recherche par nom")
+
+mk = lua.eval("""function(ns)
+  local UI = ns.UI
+  local realAll = ns.Analysis.All
+  ns.Analysis.All = function() return { list = {
+    { id = 2589, class = 7, surePerDay = 5, signals = {} }, { id = 929, class = 0, surePerDay = 5, signals = {} },
+    { id = 4306, class = 7, surePerDay = 5, signals = {} }, { id = 4338, surePerDay = 5, signals = {} } } } end
+  UI.liquidOnly = false
+  UI.SetMode("market")
+  local labels = {}
+  for i = 1, 6 do local t = UI.chips[i].text; labels[i] = UI.chips[i].shown and (type(t) == "table" and t.text or t) or "-" end
+  UI.chips[2].scripts.OnClick(UI.chips[2])
+  local n = 0
+  for _, r in ipairs(UI.rows) do if r.shown and r.entry then n = n + 1 end end
+  UI.searchBox:SetText("ÉCAILLE"); local low = UI.search
+  UI.searchBox.scripts.OnTextChanged(UI.searchBox); low = UI.search
+  UI.searchBox:SetText(""); UI.searchBox.scripts.OnTextChanged(UI.searchBox)
+  UI.filter.market = nil
+  UI.liquidOnly = true
+  ns.Analysis.All = realAll
+  return table.concat(labels, "|"), n, low
+end""")(ns)
+print("Marché :", mk)
+assert mk[0].startswith("Tout|Matériaux  2|Conso.  1") and mk[1] == 2 and mk[2] == "écaille", mk
+print("OK : catégories du Marché en filtres, recherche sans tenir compte des accents en majuscule")
 
 # 1.0 phase 5 : au plus 7 colonnes par vue, et le panneau de détail montre la ligne en entier
 det = lua.eval("""function(ns)

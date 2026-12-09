@@ -166,3 +166,10 @@ But de ce document : permettre à une session Claude Code qui tourne **sur le PC
 - Chez un marchand : bouton sous `MerchantFrame` ; clic → `StaticPopup` de confirmation → `UseContainerItem` une case toutes les 0,2 s, seulement les cases non liées, non verrouillées, avec valeur, dont l'objet est dans `sellSnap.pnj`. Arrêt si le marchand ferme. Comme les addons de camelote : un clic du joueur, puis sa confirmation.
 - `BagMarks` : hors de l'HV, pastilles et bandes lues dans `sellSnap` (aucun calcul). Bandes allumées : un objet sans verdict du bilan prend la bande de vente « HV » ou « PNJ » (`Marks.SALE`).
 - À vérifier en jeu : `UseContainerItem` vend bien depuis un `C_Timer` sur Forever ; place du bouton avec la fenêtre du marchand de Daylight UI (sinon `MerchantFrame` absent ou caché : pas de bouton).
+
+## Lisibilité de la fenêtre (09/12/2026)
+- Demande du joueur : « je ne peux pas lire la colonne Conseil, et les filtres ne font pas leur travail ».
+- Haut de la fenêtre sur trois rangées : onglets (y −30), un bouton par vue (`UI.viewTabs`, y −54, remplace le bouton « Vue » qui tournait), filtres + recherche (y −78) ; `TOP` passe de 78 à 102. Boutons Période (Achat-revente, Journal) et Volume (Signaux du Marché) à droite de la rangée des vues ; un filtre qui ne tient pas avant la recherche est caché (sauf le filtre choisi).
+- Filtres : `FILTERS[mode] = { { libellé }, { libellé, test(e) }, … }`, choix gardé par vue dans `UI.filter[mode]`, nombre de lignes sur chaque bouton (`UI.ApplyFilters`). Les catégories du Marché sont devenues des filtres (`CATS` et `UI.cat` supprimés). Recherche par nom dans toutes les vues (`UI.searchBox`, `UI.search`).
+- Ce qui marche : `Advisor.Review` donne `e.todo` (l'action courte, colonne « À faire ») en plus de `e.advice` (phrase entière, panneau de détail et rapport). Le panneau de détail est en police « body ».
+- À vérifier en jeu : la boîte de recherche (`InputBoxTemplate`) avec Daylight UI, la largeur des boutons de filtre (mesurée par `GetStringWidth`), et que les trois rangées tiennent dans l'onglet AHLedger de l'HV.
