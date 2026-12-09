@@ -9,7 +9,9 @@ local function script(frame, event, fn)
   frame:SetScript(event, function(...) ns.safe("fenêtre", fn, ...) end)
 end
 
-local ROWS, ROW_H, WIDTH, MAX_COLS, GAP = 16, 20, 820, 9, 5
+-- lignes de 32 px (police de Daylight UI comprise) : la colonne de texte (Pourquoi, Conseil…) tient sur deux lignes au lieu d'être coupée
+local ROWS, ROW_H, WIDTH, MAX_COLS, GAP = 16, 32, 820, 9, 5
+local HEAD_H = 20 -- en-têtes au-dessus de la 1re ligne
 local MAX_ROWS = 40 -- lignes créées ; seules celles qui tiennent dans la hauteur disponible s'affichent
 -- Haut de la fenêtre : onglets (y −30), vues de l'onglet (−54), filtres + recherche (−78), puis le
 -- tableau (en-têtes à TOP) ; l'onglet Opérations intercale au-dessus un bandeau de résumé de BAND_H px
@@ -861,7 +863,7 @@ end
 
 local function entryItem(e) return e.id or e.best end
 
-local function frameHeight() return TOP + 12 + ROWS * ROW_H + 40 + DETAIL_H end
+local function frameHeight() return TOP + HEAD_H + ROWS * ROW_H + 40 + DETAIL_H end
 
 -- Détail d'une ligne : chaque colonne courte puis les chiffres sans colonne (« more ») sur une ligne,
 -- et la colonne de texte (Pourquoi, Conseil, Signaux…) en entier en dessous. Les couleurs des
@@ -1271,8 +1273,8 @@ function UI.SetMode(mode)
   if MODES[mode].band then UI.band:Show() else UI.band:Hide() end
   for r, row in ipairs(UI.rows) do
     row:ClearAllPoints()
-    row:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 14, -top - r * ROW_H)
-    row:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", -14, -top - r * ROW_H)
+    row:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 14, -top - HEAD_H - (r - 1) * ROW_H)
+    row:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", -14, -top - HEAD_H - (r - 1) * ROW_H)
   end
   UI.empty:ClearAllPoints()
   UI.empty:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 40, -top - 3 * ROW_H)
@@ -1296,6 +1298,9 @@ function UI.SetMode(mode)
         fs:SetPoint("LEFT", row, "LEFT", x - 14, 0)
         if stretch then fs:SetPoint("RIGHT", row, "RIGHT", -4, 0) else fs:SetWidth(col[2] - 4) end
         fs:SetJustifyH(col[5] or "LEFT")
+        -- la colonne de texte passe à la ligne (deux lignes au plus) ; les autres restent sur une ligne
+        fs:SetWordWrap(stretch)
+        if fs.SetMaxLines then fs:SetMaxLines(stretch and 2 or 1) end
         fs:Show()
       end
       x = x + col[2] + GAP
@@ -1346,13 +1351,13 @@ function UI.SetMode(mode)
 end
 
 -- Nombre de lignes qui tiennent dans la hauteur du contenu (plus grande dans l'onglet de l'HV de
--- Daylight UI que dans la fenêtre d'AHLedger). La ligne r occupe de top + r × 20 à top + (r + 1) × 20 px
--- depuis le haut (top = 78, plus le bandeau du Bilan) ; le pied de page prend les 36 derniers pixels,
+-- Daylight UI que dans la fenêtre d'AHLedger). La ligne r occupe de top + 20 + (r − 1) × 32 à
+-- top + 20 + r × 32 px depuis le haut (top = 102, plus le bandeau du Bilan) ; le pied de page prend les 36 derniers pixels,
 -- le panneau de détail les DETAIL_H pixels au-dessus.
 function UI.VisibleRows()
   local h = UI.content and UI.content:GetHeight()
   if type(h) ~= "number" or h <= 0 then return ROWS end
-  return math.max(1, math.min(MAX_ROWS, math.floor((h - (UI.top or TOP) - 36 - DETAIL_H) / ROW_H) - 1))
+  return math.max(1, math.min(MAX_ROWS, math.floor((h - (UI.top or TOP) - HEAD_H - 36 - DETAIL_H) / ROW_H)))
 end
 
 -- Minuscules, y compris les majuscules accentuées (string.lower ne connaît que l'ASCII)

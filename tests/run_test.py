@@ -948,7 +948,7 @@ print("OK : fabriquer seulement vers un objet qui se vend")
 ui = lua.eval("""function(ns)
   local UI = ns.UI
   UI.liquidOnly, UI.filter.market = false, 1
-  UI.content.GetHeight = function() return 102 + 36 + 80 + 5 * 20 end -- 4 lignes visibles (80 = panneau de détail)
+  UI.content.GetHeight = function() return 102 + 20 + 36 + 80 + 4 * 32 end -- 4 lignes visibles (80 = panneau de détail)
   UI.SetMode("market")
   local footer, emptyHidden = UI.footer.text, not UI.empty.shown
   local realFlips = ns.Analysis.Flips
@@ -1329,7 +1329,7 @@ flt = lua.eval("""function(ns)
       { id = 4338, verdict = "price", todo = "Vise 2s/u, moins à la fois", advice = "20 % seulement partent", net = 10, lostDep = 0, impact = 10 },
     }
   end
-  UI.content.GetHeight = function() return 102 + 48 + 36 + 80 + 12 * 20 end
+  UI.content.GetHeight = function() return 102 + 48 + 20 + 36 + 80 + 12 * 32 end
   UI.search, UI.filter.review = "", nil
   UI.SetMode("review")
   local function shown()
