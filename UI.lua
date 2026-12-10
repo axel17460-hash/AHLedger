@@ -487,7 +487,11 @@ local MODES = {
     title = "Marché",
     view = "Signaux",
     sort = "score",
-    help = "Or/jour = net × ventes sûres par jour (enchères parties bien avant la fin de leur durée). « ~ » devant les ventes et « — » en écoulé : pas encore 12 h de scans 0.9, chiffre d'anciens scans qui compte aussi les retraits (surestimé). Survole un objet pour la décision.",
+    help = function()
+      local gap = ns.Scan.GapHint()
+      if gap then return "|cffff9900Classement en attente|r : " .. gap end
+      return "Or/jour = net × ventes sûres par jour (enchères parties bien avant la fin de leur durée). « ~ » devant les ventes et « — » en écoulé : pas encore 12 h de scans 0.9, chiffre d'anciens scans qui compte aussi les retraits (surestimé). Survole un objet pour la décision."
+    end,
     cols = {
       { "Objet", 200, function(e) return itemLabel(e.id, e) end, "name" },
       { "Prix/u", 78, function(e) return ns.money(e.price) end, "price", "RIGHT" },
@@ -969,7 +973,9 @@ function UI.Build()
       if not m then return end
       GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
       GameTooltip:AddLine(m.view or m.title)
-      if type(m.help) == "string" then GameTooltip:AddLine(m.help, 1, 1, 1, true) end
+      local help = m.help
+      if type(help) == "function" then help = help() end
+      if type(help) == "string" then GameTooltip:AddLine(help, 1, 1, 1, true) end
       GameTooltip:Show()
     end)
     script(b, "OnLeave", function() GameTooltip:Hide() end)

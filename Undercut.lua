@@ -122,6 +122,29 @@ function Und.Posted(id, unit, n, now)
     u.posts[#u.posts + 1] = { id = id, unit = unit, t = now, above = above }
   end
   ns.rememberItem(id)
+  Und.WarnRisk(id, now)
+end
+
+-- Juste après une mise en vente : si tes enchères de cet objet expirent presque toujours (fait tiré de
+-- tes courriers, Tracker.PostRisk), on le dit dans le chat avec la décision de Decide, une fois par
+-- objet et par 10 minutes. Rien n'est annulé : l'enchère reste, c'est à toi de voir.
+Und.WARN_EVERY = 600
+local warned = {}
+function Und.WarnRisk(id, now)
+  local T = ns.Tracker
+  if not (id and T and T.PostRisk) then return end
+  now = now or time()
+  if warned[id] and now - warned[id] < Und.WARN_EVERY then return end
+  local risk, why = T.PostRisk(id)
+  if not risk then return end
+  warned[id] = now
+  local meta = AHLedgerDB.items[id]
+  local name = meta and meta.n or ("objet " .. id)
+  -- le conseil est celui de Decide (le même que l'infobulle), jamais un verdict à part
+  local d = ns.Decide and ns.Decide.For(id, 1)
+  local advice = d and ns.Decide.Line(d)
+  ns.print(("|cffff9900Tes enchères de %s expirent souvent|r : %s.%s"):format(name, why,
+    advice and (" Conseil : " .. advice) or ""))
 end
 
 local function open(p, now)

@@ -24,6 +24,8 @@ read_globals = {
   "NUM_BAG_SLOTS", "NUM_TOTAL_EQUIPPED_BAG_SLOTS", "NUM_BANKBAGSLOTS",
   "GetInboxNumItems", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxItem", "GetInboxItemLink",
   "AUCTION_EXPIRED_MAIL_SUBJECT",
+  "AUCTION_SOLD_MAIL_SUBJECT",
+  "AUCTION_WON_MAIL_SUBJECT",
   "GetNumSkillLines", "GetSkillLineInfo", "GetProfessions", "GetProfessionInfo",
   "GetNumTradeSkills", "GetTradeSkillLine", "GetTradeSkillInfo", "GetTradeSkillItemLink", "GetTradeSkillNumMade",
   "GetTradeSkillNumReagents", "GetTradeSkillReagentInfo", "GetTradeSkillReagentItemLink", "C_TradeSkillUI",

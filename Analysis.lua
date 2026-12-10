@@ -263,6 +263,10 @@ function Analysis.ItemStats(db, id, today)
   s.confidence = w.sold / (w.sold + 3)
   -- Score "à farmer" : or/jour des ventes sûres, boosté si le prix monte (tendance sur 4 jours mini)
   s.score = s.gpd * clamp(1 + 3 * (s.trend or 0), 0.5, 1.5) * mult * s.confidence
+  -- Moins de 12 h de marché observé (deux scans à plus de 12 h d'écart ne se comparent pas) : une vente
+  -- vue en 6 h devient « 4 ventes/j », et un schéma à 175 000 g vu une fois prenait la tête du
+  -- classement. Pas de score tant que le débit n'est pas mesuré.
+  if s.obsHours < Analysis.ST_MIN_HOURS then s.score = 0 end
   return s
 end
 
