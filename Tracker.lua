@@ -153,7 +153,7 @@ function T.Compute(days, from)
     if not it then
       it = { id = id, name = name, bought = 0, spent = 0, boughtPNJ = 0, spentPNJ = 0, crafted = 0, sold = 0,
              soldFromBuys = 0, craftSold = 0, revenue = 0, gain = 0, craftGain = 0, farm = 0, lostDep = 0, left = 0,
-             leftCost = 0, leftValue = 0, gone = 0, usedInCrafts = 0 }
+             leftCost = 0, leftValue = 0, gone = 0, usedInCrafts = 0, salePosts = 0, expPosts = 0 }
       items[key] = it
     end
     return it
@@ -228,6 +228,7 @@ function T.Compute(days, from)
         it.sold, it.soldFromBuys, it.craftSold, it.revenue = it.sold + e.c, it.soldFromBuys + buyN,
           it.craftSold + craftN, it.revenue + net
         tot.revenue, tot.sells = tot.revenue + net, tot.sells + 1
+        it.salePosts = it.salePosts + 1
         if row.gain then
           it.gain, tot.gain = it.gain + row.gain, tot.gain + row.gain
           if row.gain >= 0 then tot.wins = tot.wins + 1 else tot.losses = tot.losses + 1 end
@@ -241,6 +242,7 @@ function T.Compute(days, from)
       row.gain = -e.dep
       if inWin then
         it.lostDep, tot.lostDep = it.lostDep + e.dep, tot.lostDep + e.dep
+        it.expPosts = it.expPosts + 1
         running = running - e.dep
       end
       row.effect = -e.dep
@@ -310,6 +312,58 @@ function T.Compute(days, from)
   tot.expired = 0
   for _, r in ipairs(journal) do if r.kind == "exp" then tot.expired = tot.expired + 1 end end
   return journal, list, tot, items, basis
+end
+
+-- Ton historique à l'HV pour un objet, sur tout ce que gardent les courriers (Ledger.KEEP_DAYS) :
+-- { real (or vraiment gagné : farm + revente + fabrication − dépôts perdus), sold (unités), salePosts,
+--   expPosts (enchères vendues / expirées), lostDep, revenue (net de commission), bought, spent, days }.
+-- nil si tu ne l'as jamais vendu, acheté ni vu expirer. En cache par version des données et des sacs.
+local histCache, histKey
+function T.ItemHistory(id)
+  if not id then return nil end
+  local key = tostring(ns.dataVersion) .. ":" .. tostring(ns.bagVersion)
+  if histKey ~= key then
+    local first = time()
+    for _, e in ipairs(T.DB().ledger or {}) do if e.t and e.t < first then first = e.t end end
+    local _, _, _, items = T.Compute(ns.Ledger.KEEP_DAYS)
+    local days = math.max(1, math.ceil((time() - first) / 86400))
+    local names = {}
+    for mid, m in pairs(AHLedgerDB.items) do if m.n then names[m.n] = mid end end
+    histCache, histKey = {}, key
+    for k, it in pairs(items) do
+      local iid = it.id or (type(k) == "string" and names[k])
+      if iid then
+        local h = histCache[iid]
+        if not h then
+          h = { real = 0, sold = 0, salePosts = 0, expPosts = 0, lostDep = 0, revenue = 0, bought = 0, spent = 0,
+                days = math.min(days, ns.Ledger.KEEP_DAYS) }
+          histCache[iid] = h
+        end
+        h.real, h.sold, h.lostDep, h.revenue = h.real + it.real, h.sold + it.sold, h.lostDep + it.lostDep, h.revenue + it.revenue
+        h.salePosts, h.expPosts = h.salePosts + it.salePosts, h.expPosts + it.expPosts
+        h.bought, h.spent = h.bought + it.bought, h.spent + it.spent
+      end
+    end
+  end
+  local h = histCache[id]
+  if h and (h.salePosts + h.expPosts + h.bought) > 0 then return h end
+  return nil
+end
+
+-- Un fait, pas un conseil (le conseil reste celui de Decide) : tes enchères de cet objet expirent
+-- presque toujours (3 au moins, une sur trois vendue au plus), ou il t'a fait perdre de l'or.
+-- Renvoie vrai, la phrase (chiffres de tes courriers), et l'historique ; sinon nil.
+T.RISK_MIN_POSTS = 3
+function T.PostRisk(id)
+  local h = T.ItemHistory(id)
+  if not h then return nil end
+  local posts = h.salePosts + h.expPosts
+  local lost = h.real < 0 and posts >= 2
+  local stuck = posts >= T.RISK_MIN_POSTS and h.expPosts >= 2 * h.salePosts
+  if not (lost or stuck) then return nil end
+  local why = ("%d de tes %d enchères ont expiré (dépôts perdus ~%s), bilan %s%s"):format(
+    h.expPosts, posts, ns.money(h.lostDep), h.real > 0 and "+" or "", ns.money(h.real))
+  return true, why, h
 end
 
 -- Journal lisible : les lignes du même objet, de même nature, dans la même minute, en une seule

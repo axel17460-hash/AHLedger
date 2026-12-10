@@ -63,6 +63,33 @@ local function verdictLine(L, id)
   L[#L + 1] = { ("Bilan : %s · %s"):format(spec.label, v.why or ""), r = spec.color[1], g = spec.color[2], b = spec.color[3] }
 end
 
+-- Ton historique de cet objet à l'HV (tous les courriers gardés, 60 j au plus) : ce qu'il t'a vraiment
+-- rapporté, et la part de tes enchères qui partent ; en orange, le fait que tes enchères expirent
+-- presque toujours (Tracker.PostRisk). Aucun conseil ici : la décision reste celle de Decide.
+local function historyLines(L, id, compact)
+  local T = ns.Tracker
+  local h = T and T.ItemHistory and T.ItemHistory(id)
+  if not h then return end
+  local posts = h.salePosts + h.expPosts
+  local risk, why = T.PostRisk(id)
+  local r, g, b = 0.6, 0.6, 0.6
+  if h.real > 0 then r, g, b = 0.25, 1, 0.25 elseif h.real < 0 then r, g, b = 1, 0.3, 0.3 end
+  local head = ("Ton bilan à l'HV (%d j) : %s%s"):format(h.days, h.real > 0 and "+" or "", ns.money(h.real))
+  if posts > 0 then
+    head = head .. (" · %d enchère%s sur %d vendue%s"):format(h.salePosts, h.salePosts > 1 and "s" or "", posts,
+      h.salePosts > 1 and "s" or "")
+  end
+  L[#L + 1] = { head, r = r, g = g, b = b }
+  -- un fait de tes courriers, pas un second conseil : la décision, plus haut, reste celle de Decide
+  if risk then L[#L + 1] = { "Tes enchères expirent souvent : " .. why, r = 1, g = 0.6, b = 0 } end
+  if compact then return end
+  local parts = {}
+  if h.sold > 0 then parts[#parts + 1] = ("%d vendus à %s net/u"):format(h.sold, ns.money(h.revenue / h.sold)) end
+  if h.lostDep > 0 and not risk then parts[#parts + 1] = ("dépôts perdus %s"):format(ns.money(h.lostDep)) end
+  if h.bought > 0 then parts[#parts + 1] = ("%d achetés à %s/u"):format(h.bought, ns.money(h.spent / h.bought)) end
+  if #parts > 0 then L[#L + 1] = { "  " .. table.concat(parts, " · "), r = 0.7, g = 0.7, b = 0.7 } end
+end
+
 local function build(id, detail)
   local db = ns.realmDB()
   local s = ns.Analysis.Get(id)
@@ -104,11 +131,7 @@ local function build(id, detail)
   if detail and usual and not (d and d.action ~= "PNJ") then kv(("Plus bas habituel (%s, %d j)"):format(src, days), ns.money(usual)) end
   local eqText = ns.Market and ns.Market.EqText(id)
   if detail and eqText and not (d and d.action ~= "PNJ") then kv("Prix auquel il part", eqText) end
-  local real = ns.Analysis.RealSales()[id]
-  if real and (real.sold + real.bought + real.expired) > 0 then
-    kv(("Toi, %d j (courrier)"):format(ns.Ledger.DAYS), ("%d vendus%s, %d expirés, %d achetés"):format(
-      real.sold, real.avgSale and (" à " .. ns.money(real.avgSale)) or "", real.expired, real.bought))
-  end
+  historyLines(L, id)
   -- le rachat PNJ est déjà dans la décision (sa ligne ou ses preuves) : seulement s'il n'y en a pas
   local sell = ns.Decide.VendorPrice(id)
   if detail and sell > 0 and not d then kv("Rachat par le PNJ /u", ns.money(sell)) end
@@ -177,6 +200,7 @@ local function buildCompact(id)
   decision(L, id, true)
   liveLine(L, id)
   verdictLine(L, id)
+  historyLines(L, id, true)
   return L
 end
 

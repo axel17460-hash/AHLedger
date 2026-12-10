@@ -54,8 +54,10 @@ end
 -- Plusieurs courriers identiques (même pile vendue au même prix) sont comptés chacun une fois.
 Ledger.EXPIRY_TOLERANCE = 300
 
+-- n0 = le nom tel que la facture l'a donné, quand il était vide et que le nom vient du sujet ou d'une
+-- mise en vente (le même courrier relu redonne une facture vide : c'est elle qu'on compare)
 local function sameMail(a, b)
-  return a.k == b.k and a.n == b.n and a.c == b.c and (a.g or 0) == (b.g or 0)
+  return a.k == b.k and (a.n0 or a.n) == (b.n0 or b.n) and a.c == b.c and (a.g or 0) == (b.g or 0)
     and (a.cut or 0) == (b.cut or 0) and (a.dep or 0) == (b.dep or 0)
 end
 
@@ -72,6 +74,15 @@ function Ledger.ReadMail(i, expiredPat)
     kind, itemName, _, bid, buyout, deposit, consignment, _, _, _, count = GetInboxInvoiceInfo(i)
   end
   if kind == "seller" or kind == "buyer" then
+    -- Sur Forever, la facture arrive parfois sans nom d'objet (objet pas encore en cache) : 52 ventes
+    -- (26 g, presque un tiers du bilan) étaient ainsi comptées sans objet. Le sujet du courrier
+    -- (« Vente réussie : Silk Cloth (20) ») le porte toujours.
+    local raw
+    if not itemName or itemName == "" then
+      raw = ""
+      local pat = subjectPattern(kind == "seller" and AUCTION_SOLD_MAIL_SUBJECT or AUCTION_WON_MAIL_SUBJECT)
+      itemName = pat and subject:match(pat) or itemName
+    end
     local name, c = splitCount(itemName)
     deposit, consignment = deposit or 0, consignment or 0
     local gross = (bid and bid > 0) and bid or nil
@@ -81,7 +92,8 @@ function Ledger.ReadMail(i, expiredPat)
     gross = gross or ((buyout and buyout > 0) and buyout or 0)
     count = tonumber(count)
     if not count or count < 1 then count = c or 1 end
-    return { k = kind == "seller" and "sold" or "bought", n = name, id = idForName(name), c = count,
+    if name == "" then name = nil end
+    return { k = kind == "seller" and "sold" or "bought", n = name or "", n0 = raw, id = idForName(name), c = count,
              g = gross, dep = deposit, cut = consignment }
   elseif expiredPat and subject:match(expiredPat) then
     local link = GetInboxItemLink and GetInboxItemLink(i, 1)
@@ -91,6 +103,25 @@ function Ledger.ReadMail(i, expiredPat)
     return { k = "expired", n = name, id = ns.itemIdFromLink(link) or idForName(name), c = tonumber(cnt) or c or 1 }
   end
 end
+
+-- Vente sans nom d'objet (facture vide, relevée avant que le sujet du courrier serve) : on retrouve
+-- l'objet par tes mises en vente relevées (Undercut, 14 j) au même prix unitaire (à 1c près), postées
+-- avant la vente. Seulement si un seul objet correspond.
+function Ledger.GuessFromPosts(e)
+  if not (e and e.k == "sold" and (e.c or 0) > 0 and (e.g or 0) > 0) then return nil end
+  local u = ns.realmDB().undercut
+  if not (u and u.posts) then return nil end
+  local unit, found = e.g / e.c, nil
+  for _, p in ipairs(u.posts) do
+    if p.id and p.unit and math.abs(p.unit - unit) <= 1 and (p.t or 0) <= (e.t or time()) then
+      if found and found ~= p.id then return nil end
+      found = p.id
+    end
+  end
+  return found
+end
+
+local function nameless(e) return e.k == "sold" and not e.id and (not e.n or e.n == "") end
 
 function Ledger.ReadInbox()
   if not (GetInboxNumItems and GetInboxHeaderInfo) then return 0 end
@@ -116,6 +147,11 @@ function Ledger.ReadInbox()
         match.x = match.x or e.x
       else
         e.t = time()
+        if nameless(e) then
+          local id = Ledger.GuessFromPosts(e)
+          local meta = id and AHLedgerDB.items[id]
+          if meta and meta.n then e.id, e.n, e.n0 = id, meta.n, "" end
+        end
         db.ledger[#db.ledger + 1] = e
         used[e] = true
         added = added + 1
@@ -135,11 +171,29 @@ end
 -- de la facture (la minute de livraison, souvent 0), le prix dans le champ « rachat » (sur Forever,
 -- la quantité de la pile), et un courrier était recompté quand tu récupérais son or.
 -- Prix réel = commission / 5 % (vérifié en jeu sur les ventes d'équipement, où le rachat était juste).
-Ledger.REPAIR_VERSION = 1
+-- Version 2 : les ventes déjà relevées sans nom d'objet retrouvent leur objet (Ledger.GuessFromPosts).
+Ledger.REPAIR_VERSION = 2
 Ledger.FOREVER_CUT = 0.05
 function Ledger.Repair()
   local db = Ledger.DB()
   if (db.ledgerFix or 0) >= Ledger.REPAIR_VERSION then return 0 end
+  local function nameAll()
+    local named = 0
+    for _, e in ipairs(db.ledger) do
+      if nameless(e) then
+        local id = Ledger.GuessFromPosts(e)
+        local meta = id and AHLedgerDB.items[id]
+        if meta and meta.n then e.id, e.n, e.n0, named = id, meta.n, "", named + 1 end
+      end
+    end
+    return named
+  end
+  if (db.ledgerFix or 0) >= 1 then
+    local named = nameAll()
+    db.ledgerFix = Ledger.REPAIR_VERSION
+    if named > 0 then Ledger.Calibrate() end
+    return named
+  end
   local fixed, keep = 0, {}
   for _, e in ipairs(db.ledger) do
     if e.k ~= "expired" and (e.c or 0) < 1 then
@@ -160,6 +214,7 @@ function Ledger.Repair()
   end
   db.ledger = keep
   db.ledgerSeen = nil
+  fixed = fixed + nameAll()
   db.ledgerFix = Ledger.REPAIR_VERSION
   Ledger.Calibrate()
   return fixed
@@ -181,9 +236,9 @@ function Ledger.Calibrate()
     if e.k == "sold" and e.g and e.g > 0 then
       n = n + 1
       gross, cut = gross + e.g, cut + (e.cut or 0)
-      local meta = e.id and AHLedgerDB.items[e.id]
-      if meta and meta.s and meta.s > 0 and e.dep then
-        dep, base = dep + e.dep, base + meta.s * (e.c or 1)
+      local vs = e.id and AHLedgerDB.items[e.id] and ns.vendorSell(e.id) or 0
+      if vs > 0 and e.dep then
+        dep, base = dep + e.dep, base + vs * (e.c or 1)
       end
     end
   end

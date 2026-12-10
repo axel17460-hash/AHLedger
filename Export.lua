@@ -69,10 +69,13 @@ function Export.Build()
 
   local all = A.All().list
   local market = {}
-  for _, s in ipairs(all) do if s.surePerDay and s.surePerDay >= 1 then market[#market + 1] = s end end
+  for _, s in ipairs(all) do
+    if s.surePerDay and s.surePerDay >= 1 and (s.score or 0) > 0 then market[#market + 1] = s end
+  end
 
   add("")
   add("## Marché : meilleurs scores (or/jour net des ventes sûres)")
+  if #market == 0 then add(ns.Scan.GapHint and ns.Scan.GapHint() or "aucun objet n'a encore 12 h de marché observé") end
   add("objet | prix | achat min | moy 7j | tend 7j | ventes/j | jours avec ventes | stockJ | écoul | or/jour | signaux")
   for _, s in ipairs(sorted(market, "score", Export.TOP.market)) do
     add("%s | %s | %s | %s | %s | %s | %d/7 | %s | %s | %s | %s", nameOf(s.id, s), g(s.price), g(s.minNow), g(s.avg7),

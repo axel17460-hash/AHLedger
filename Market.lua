@@ -115,7 +115,9 @@ end
 local function packLog(list)
   local parts = {}
   for i, e in ipairs(list) do
-    parts[i] = ("%d,%d,%d,%s,%s"):format(e.t, e.unit, e.n, e.sold and "s" or "e", e.life and tostring(math.floor(e.life * 10 + 0.5)) or "")
+    -- %.0f et non %d : le %d du jeu refuse tout nombre au-delà de 2^31 (« integer overflow » sur une
+    -- enchère à 350 000 g, une seule suffisait à perdre le journal de l'objet)
+    parts[i] = ("%.0f,%.0f,%.0f,%s,%s"):format(e.t, e.unit, e.n, e.sold and "s" or "e", e.life and tostring(math.floor(e.life * 10 + 0.5)) or "")
   end
   return table.concat(parts, ";")
 end

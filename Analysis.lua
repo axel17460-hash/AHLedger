@@ -211,9 +211,9 @@ function Analysis.ItemStats(db, id, today)
   end
   s.avg7 = n > 0 and sum / n or nil
   if s.minNow and s.avg7 and s.avg7 > 0 then s.vsAvg = s.minNow / s.avg7 - 1 end
+  local vs = ns.vendorSell(id)
   local meta = AHLedgerDB.items[id]
-  if not meta or not meta.s then ns.rememberItem(id); meta = AHLedgerDB.items[id] end
-  s.vendorSell = meta and meta.s
+  s.vendorSell = meta and meta.s and vs
   s.name = meta and meta.n
   s.quality = meta and meta.q
   s.class = meta and meta.c
@@ -263,6 +263,10 @@ function Analysis.ItemStats(db, id, today)
   s.confidence = w.sold / (w.sold + 3)
   -- Score "à farmer" : or/jour des ventes sûres, boosté si le prix monte (tendance sur 4 jours mini)
   s.score = s.gpd * clamp(1 + 3 * (s.trend or 0), 0.5, 1.5) * mult * s.confidence
+  -- Moins de 12 h de marché observé (deux scans à plus de 12 h d'écart ne se comparent pas) : une vente
+  -- vue en 6 h devient « 4 ventes/j », et un schéma à 175 000 g vu une fois prenait la tête du
+  -- classement. Pas de score tant que le débit n'est pas mesuré.
+  if s.obsHours < Analysis.ST_MIN_HOURS then s.score = 0 end
   return s
 end
 
@@ -432,11 +436,11 @@ function Analysis.FarmZones()
     local value, best, bestVal = 0, nil, 0
     for id, q in pairs(z.loot) do
       local s = all[id]
-      local unit = s and s.netExp or (AHLedgerDB.items[id] and AHLedgerDB.items[id].s) or 0
+      local unit = s and s.netExp or ns.vendorSell(id)
       -- au-delà de ce que le marché absorbe en une journée, on valorise au prix PNJ
       local perHourQty = q / hours
       local liquid = s and s.perDay and math.min(perHourQty, s.perDay / 4) or perHourQty
-      local vsell = AHLedgerDB.items[id] and AHLedgerDB.items[id].s or 0
+      local vsell = ns.vendorSell(id)
       local v = (liquid * unit + (perHourQty - liquid) * vsell)
       value = value + v
       if v > bestVal then best, bestVal = id, v end

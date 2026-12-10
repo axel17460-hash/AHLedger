@@ -15,6 +15,20 @@ local CHUNK = 400            -- enchères lues par frame
 local RETRY_PASSES = 4       -- relectures des lignes incomplètes (hasAllInfo == false)
 local RETRY_DELAY = 0.5
 local MAX_DIFF_GAP = 12 * 3600 -- au-delà, la comparaison avec le scan précédent n'a plus de sens
+Scan.MAX_DIFF_GAP = MAX_DIFF_GAP
+
+-- Les ventes ne se mesurent qu'entre deux scans complets à moins de 12 h d'écart. Un scan par jour
+-- (ou moins) ne mesure rien : le classement du Marché, l'écoulement et les flips restent vides.
+-- Phrase à afficher quand c'est le cas (nil si les ventes ont été mesurées ces 7 derniers jours).
+function Scan.GapHint()
+  local db = ns.realmDB()
+  local today, obs = ns.History.today(), 0
+  for d, r in pairs(db.days or {}) do
+    if today - d < 7 then obs = obs + (r.obs or 0) end
+  end
+  if obs >= 12 * 3600 then return nil end
+  return ("seulement %.0f h de marché mesurées ces 7 jours : les ventes ne se comptent qu'entre deux scans à moins de 12 h d'écart. Fais un scan en arrivant à l'HV et un autre avant de partir (ou le lendemain matin), pas un seul par jour."):format(obs / 3600)
+end
 -- Scan tronqué (liste reçue en partie : 1 839 enchères au lieu de ~40 000 le 25/11) : ses rares
 -- enchères chères passaient pour les prix du jour, et toutes les autres pour des ventes.
 -- Un scan sous 35 % de la taille habituelle (médiane des 5 derniers) est refusé.
@@ -667,6 +681,9 @@ function Scan.Finish()
 
   ns.print(("Scan %sterminé : %d enchères lues%s. /ahl pour voir le classement.")
     :format(Scan.source == "Auctionator" and "Auctionator " or "", #rows, diff and (", comparées au scan d'il y a " .. math.floor(gap / 60) .. " min") or ""))
+  if not diff and not (half or holes) and gap and gap > MAX_DIFF_GAP then
+    ns.print(("|cffff9900Ventes non mesurées|r : le scan précédent date de %.0f h (12 h au plus). Refais un scan dans moins de 12 h pour que celui-ci serve."):format(gap / 3600))
+  end
   if ns.UI then ns.UI.OnData() end
   if ns.Export then ns.safe("rapport", ns.Export.Save) end -- toujours à jour dans les SavedVariables
 end

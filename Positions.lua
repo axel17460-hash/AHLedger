@@ -229,7 +229,7 @@ function Pos.Evaluate(p)
   elseif e.gainU > 0 and e.age > e.expect * 1.5 + 0.5 then
     e.verdict, e.why = "late", ("délai passé (%.1f j prévus) : petit gain"):format(e.expect)
   elseif e.gainU <= 0 and e.age > e.expect * 2 + 1 then
-    local vend = AHLedgerDB.items[p.id] and AHLedgerDB.items[p.id].s or 0
+    local vend = ns.vendorSell(p.id)
     e.verdict = "loss"
     e.why = vend > netNow and ("pas remonté : PNJ %s/u > HV"):format(ns.money(vend))
       or "pas remonté : vends à perte ou garde"
