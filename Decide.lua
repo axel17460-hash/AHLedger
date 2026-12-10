@@ -54,10 +54,7 @@ end
 
 -- Rachat par le marchand /u : mémorisé, sinon demandé au jeu
 function Decide.VendorPrice(id)
-  local meta = AHLedgerDB.items[id]
-  local v = meta and meta.s
-  if not v and ns.GetItemInfo then v = select(11, ns.GetItemInfo(id)) end
-  return (v and v > 0) and v or 0
+  return ns.vendorSell(id)
 end
 
 -- Tes ventes réelles, recalculées quand les données changent (courrier lu, scan)

@@ -181,9 +181,9 @@ function Ledger.Calibrate()
     if e.k == "sold" and e.g and e.g > 0 then
       n = n + 1
       gross, cut = gross + e.g, cut + (e.cut or 0)
-      local meta = e.id and AHLedgerDB.items[e.id]
-      if meta and meta.s and meta.s > 0 and e.dep then
-        dep, base = dep + e.dep, base + meta.s * (e.c or 1)
+      local vs = e.id and AHLedgerDB.items[e.id] and ns.vendorSell(e.id) or 0
+      if vs > 0 and e.dep then
+        dep, base = dep + e.dep, base + vs * (e.c or 1)
       end
     end
   end
