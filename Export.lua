@@ -107,14 +107,15 @@ function Export.Build()
   add("")
   add("## Artisanat (recettes connues)")
   local crafts = {}
-  add("classées par or/jour possible : bénéfice × ta part des ventes sûres (25 %), ou 20 fabrications/j revendues au PNJ ; 0 si le verdict n'est pas « fabriquer » (marge sous 15 %, ou l'objet ne se vend pas)")
+  add("classées par or/jour possible : bénéfice × ta part des ventes sûres (25 %), ou 20 fabrications/j revendues au PNJ (20 aussi à l'HV tant que le débit n'est pas mesuré sur 12 h), jamais plus que tes composants + ceux en vente à l'HV ; 0 si le verdict n'est pas « fabriquer » (marge sous 15 %, ou l'objet ne se vend pas)")
   for _, e in ipairs(A.Crafts()) do if e.profit then crafts[#crafts + 1] = e end end
   crafts = sorted(crafts, "daily", Export.TOP.craft)
   if #crafts == 0 then add("aucune recette relevée (ouvrir les fenêtres de métier)") end
   for _, e in ipairs(crafts) do
-    add("%s (%s, %s) : composants vendus bruts %s, coût %s, fabriqué %s (%s), bénéfice %s : %s, se vend : %s, %s ventes sûres/j, ~%s fabrications/j : %s/j", nameOf(e.id, e.s),
+    add("%s (%s, %s) : composants vendus bruts %s, coût %s, fabriqué %s (%s), bénéfice %s : %s, se vend : %s, %s ventes sûres/j, ~%s fabrications/j%s : %s/j", nameOf(e.id, e.s),
       ns.Prof.LABEL[e.prof] or e.prof, e.diff or "?", g(e.raw), g(e.cost), g(e.value), e.sellTo or "-",
-      g(e.profit), e.ok and "fabriquer" or "ne pas fabriquer", e.sells or "?", num(e.perDay, "%.1f"), num(e.vol), g(e.daily))
+      g(e.profit), e.ok and "fabriquer" or "ne pas fabriquer", e.sells or "?", num(e.perDay, "%.1f"), num(e.vol),
+      e.volWhy and (" (" .. e.volWhy .. ")") or "", g(e.daily))
   end
 
   for _, prof in ipairs(ns.Plan.CraftProfs()) do

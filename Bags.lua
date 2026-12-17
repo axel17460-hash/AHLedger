@@ -1,8 +1,8 @@
 -- AHLedger - Tes sacs et ta banque : ce que tu as, et pour chaque objet la décision de Decide.lua
 -- (vendre à l'HV, au PNJ, tester, fabriquer, attendre).
 --
--- Les sacs sont relus seulement à l'HV ; la banque garde sa dernière photo, refaite par
--- /ahl banque, banque ouverte.
+-- Les sacs sont relus à l'HV et à la banque ; la banque est relue à chaque visite (et quand son
+-- contenu change, banque ouverte), puis garde sa dernière photo. /ahl banque la relit à la demande.
 local _, ns = ...
 
 local Bags = {}
@@ -28,15 +28,18 @@ local function slotItem(bag, slot)
   end
 end
 
+-- Contenu des sacs donnés : { [id] = nombre } (objets liés exclus), et le nombre de cases lues
 local function read(bagList)
-  local out = {}
+  local out, slots = {}, 0
   for _, bag in ipairs(bagList) do
-    for slot = 1, numSlots(bag) do
+    local n = numSlots(bag)
+    slots = slots + n
+    for slot = 1, n do
       local id, count, bound = slotItem(bag, slot)
       if id and not bound then out[id] = (out[id] or 0) + (count or 1) end
     end
   end
-  return out
+  return out, slots
 end
 
 -- Sacs portés : 0 (sac à dos) à 4, plus le sac de composants (5) sur les clients récents comme
@@ -48,21 +51,38 @@ local function range(a, b, t)
   return t
 end
 local function bagList() return range(0, lastBag()) end
+-- La banque du personnage. Sur Forever, elle est en onglets (Enum.BagIndex.CharacterBankTab_1, _2…),
+-- comme les clients récents ; les anciens clients ont -1 puis les sacs de banque qui suivent les tiens.
+-- On lit les deux (une case absente compte 0), sans jamais les sacs portés ni la banque de compte
+-- (partagée entre tes personnages : elle serait comptée chez chacun).
 local function bankList()
+  local idx = type(Enum) == "table" and type(Enum.BagIndex) == "table" and Enum.BagIndex or {}
+  local skip, seen, out = {}, {}, {}
+  for i = 0, lastBag() do skip[i] = true end
+  for i = 1, 10 do
+    local a = idx["AccountBankTab_" .. i]
+    if a then skip[a] = true end
+  end
+  local function add(b)
+    if b and not skip[b] and not seen[b] then seen[b], out[#out + 1] = true, b end
+  end
+  add(idx.Bank or -1)
+  for i = 1, 10 do add(idx["CharacterBankTab_" .. i]) end
   local first = lastBag() + 1
-  return range(first, first + (NUM_BANKBAGSLOTS or 7) - 1, { -1 })
+  for b = first, first + (NUM_BANKBAGSLOTS or 7) - 1 do add(b) end
+  return out
 end
 Bags.BagList, Bags.BankList = bagList, bankList
 -- Lecture d'une case avec repli sur les anciennes fonctions (BagMarks s'en sert aussi)
 Bags.NumSlots, Bags.SlotItem = numSlots, slotItem
 
-function Bags.ScanBags()
+function Bags.ScanBags(silent)
   local c = ns.Prof.Char()
   c.bags = read(bagList())
   -- Avant la 0.9, le sac de composants était lu avec la banque : on retire une fois son contenu de
   -- l'ancienne photo de la banque (refaite proprement à ta prochaine visite)
   if c.bank and (c.bankLayout or 1) < 2 and lastBag() >= 5 then
-    for id, n in pairs(read(range(5, lastBag()))) do
+    for id, n in pairs((read(range(5, lastBag())))) do
       local b = c.bank[id]
       if b then c.bank[id] = b > n and b - n or nil end
     end
@@ -70,17 +90,30 @@ function Bags.ScanBags()
   c.bankLayout = 2
   ns.bagVersion = (ns.bagVersion or 0) + 1
   for id in pairs(c.bags) do ns.rememberItem(id) end
-  if ns.UI then ns.UI.OnData() end
+  if ns.UI and not silent then ns.UI.OnData() end
 end
 
-function Bags.ScanBank()
+-- Relit la banque (ouverte). Retourne faux sans rien changer si aucune case n'est lisible : à
+-- l'ouverture, le serveur envoie les onglets un instant après BANKFRAME_OPENED, et une photo vide
+-- effacerait la bonne.
+function Bags.ScanBank(silent)
   local c = ns.Prof.Char()
-  c.bank = read(bankList())
+  local bank, slots = read(bankList())
+  if slots == 0 then return false end
+  -- cases annoncées mais encore vides alors que la photo précédente avait des objets : les onglets
+  -- ne sont sans doute pas encore arrivés (un nouvel essai suit)
+  if next(bank) == nil and c.bank and next(c.bank) ~= nil and (ns.bankEmptyTries or 0) < 3 then
+    ns.bankEmptyTries = (ns.bankEmptyTries or 0) + 1
+    return false
+  end
+  ns.bankEmptyTries = 0
+  c.bank = bank
   c.bankLayout = 2
   ns.bagVersion = (ns.bagVersion or 0) + 1
   c.bankTime = time()
   for id in pairs(c.bank) do ns.rememberItem(id) end
-  if ns.UI then ns.UI.OnData() end
+  if ns.UI and not silent then ns.UI.OnData() end
+  return true
 end
 
 local pending = false
@@ -92,10 +125,51 @@ local function scheduleBags()
     ns.safe("sacs", Bags.ScanBags)
   end)
 end
--- Hors de l'HV, AHLedger ne fait rien : les sacs sont relus à l'ouverture de l'HV et quand ils
--- changent pendant qu'elle est ouverte. La banque n'est relue que par /ahl banque.
+-- Banque : relue 1 s après l'ouverture (puis jusqu'à 5 essais si ses onglets ne sont pas encore
+-- arrivés), et quand son contenu change pendant la visite. Les sacs avec, puisqu'on déplace des
+-- objets de l'un à l'autre. BANKFRAME_OPENED arrive aussi avec la fenêtre de banque de Daylight UI
+-- (qui l'écoute elle-même).
+local bankPending, bankTries = false, 0
+local function scheduleBank(delay)
+  if bankPending then return end
+  bankPending = true
+  C_Timer.After(delay or 1, function()
+    bankPending = false
+    if not ns.bankOpen then return end
+    local done
+    if not ns.safe("banque", function() done = Bags.ScanBank(true) end) then return end
+    -- les sacs une fois la banque lue : un seul rafraîchissement, avec les deux photos à jour
+    if done then ns.safe("sacs", Bags.ScanBags) end
+    if done then bankTries = 0
+    elseif bankTries < 5 then
+      bankTries = bankTries + 1
+      scheduleBank(1)
+    end
+  end)
+end
+Bags.ScheduleBank = scheduleBank
+
+-- Hors de l'HV et de la banque, AHLedger ne lit rien : les sacs sont relus à l'ouverture de l'HV ou
+-- de la banque, et quand ils changent pendant qu'elle est ouverte.
 ns.on("AUCTION_HOUSE_SHOW", scheduleBags)
-ns.on("BAG_UPDATE_DELAYED", function() if ns.ahOpen then scheduleBags() end end)
+ns.on("BAG_UPDATE_DELAYED", function()
+  if ns.bankOpen then scheduleBank(1) elseif ns.ahOpen then scheduleBags() end
+end)
+ns.on("BANKFRAME_OPENED", function() bankTries, ns.bankEmptyTries = 0, 0; scheduleBank(1) end)
+-- Filet : le banquier passe aussi par le gestionnaire d'interactions des clients récents
+local function isBanker(kind)
+  local k = type(Enum) == "table" and Enum.PlayerInteractionType
+  return type(k) == "table" and kind ~= nil and (kind == k.Banker or kind == k.CharacterBanker)
+end
+ns.on("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", function(kind)
+  if isBanker(kind) then ns.bankOpen = true; bankTries, ns.bankEmptyTries = 0, 0; scheduleBank(1) end
+end)
+ns.on("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", function(kind)
+  if isBanker(kind) then ns.bankOpen = false end
+end)
+for _, e in ipairs({ "PLAYERBANKSLOTS_CHANGED", "BANK_TABS_CHANGED", "PLAYERREAGENTBANKSLOTS_CHANGED" }) do
+  ns.on(e, function() if ns.bankOpen then bankTries = 0; scheduleBank(1) end end)
+end
 
 -- Conseil pour un objet possédé en n exemplaires : la décision de Decide, sous la forme qu'attendent
 -- l'vue « Sacs et banque » et le rapport. nil : moins de 1 pa en tout, ou rien à en faire.
