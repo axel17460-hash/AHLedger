@@ -238,7 +238,7 @@ end)
 
 ns.on("AUCTION_HOUSE_SHOW", function() ns.ahOpen = true end)
 ns.on("AUCTION_HOUSE_CLOSED", function() ns.ahOpen = false end)
--- Simples drapeaux pour /ahl banque et /ahl pnj : rien n'est lu à l'ouverture
+-- Drapeaux : la banque est relue par Bags.lua à l'ouverture, le marchand par /ahl pnj
 ns.on("BANKFRAME_OPENED", function() ns.bankOpen = true end)
 ns.on("BANKFRAME_CLOSED", function() ns.bankOpen = false end)
 ns.on("MERCHANT_SHOW", function() ns.merchantOpen = true end)
@@ -251,6 +251,14 @@ ns.on("ADDON_LOADED", function(name)
   AHLedgerDB.realms = AHLedgerDB.realms or {}
   AHLedgerDB.items = AHLedgerDB.items or {}
   ns.dataVersion = 1
+  -- Les erreurs gardées viennent d'une version précédente : déjà corrigées (l'« integer overflow » du
+  -- journal du marché du 09/12 restait affiché dans /ahl diag et le rapport des semaines après).
+  local meta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+  local ver = meta and meta(ADDON, "Version")
+  if ver and AHLedgerDB.errorsVersion ~= ver then
+    AHLedgerDB.errors = nil
+    AHLedgerDB.errorsVersion = ver
+  end
   ns.FillMissingNames()
   if ns.onLoad then ns.onLoad() end
   C_Timer.After(5, function()
@@ -304,7 +312,7 @@ local function slash(input)
     end
   elseif cmd == "banque" or cmd == "bank" then
     if not ns.bankOpen then ns.print("Ouvre ta banque, puis refais /ahl banque.") return end
-    ns.Bags.ScanBank()
+    if not ns.Bags.ScanBank() then ns.print("Banque encore vide pour le jeu : réessaie dans une seconde.") return end
     local n = 0
     for _ in pairs(ns.Prof.Char().bank or {}) do n = n + 1 end
     ns.print(("Banque relue : %d objets différents."):format(n))

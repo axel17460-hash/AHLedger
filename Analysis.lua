@@ -568,6 +568,25 @@ function Analysis.ReagentCost(id, k)
   if ah then return ah, "HV" end
 end
 
+-- Fabrications que tes composants permettent : ceux de tes sacs et de ta banque, plus ceux en vente à
+-- l'HV en ce moment (stock moyen des derniers scans). Un composant moins cher chez le marchand ne
+-- limite rien, ni un composant sans prix. nil : aucun composant ne limite. C'est un stock du
+-- moment, compté comme une borne haute par jour.
+local function craftsFromReagents(r)
+  local n
+  for rid, k in pairs(r and r.r or {}) do
+    local _, src = Analysis.ReagentCost(rid, k)
+    if src == "HV" then
+      local rs = Analysis.Get(rid)
+      local have = (ns.Bags and ns.Bags.Count(rid) or 0) + (rs and rs.stock or 0)
+      local m = math.floor(have / math.max(k, 1))
+      n = n and math.min(n, m) or m
+    end
+  end
+  return n
+end
+Analysis.CraftsFromReagents = craftsFromReagents
+
 -- Artisanat : recettes relevées à l'ouverture de tes fenêtres de métier
 Analysis.CRAFT_VENDOR_PER_DAY = 20 -- fabrications par jour qu'on compte pour une recette revendue au PNJ
 function Analysis.Crafts()
@@ -601,6 +620,14 @@ function Analysis.Crafts()
         local ok = s and hv
         e.vol = e.sellTo == "HV" and (ok and (s.surePerDay or 0) * Analysis.VENDOR_SHARE / made or 0)
           or Analysis.CRAFT_VENDOR_PER_DAY
+        -- débit pas encore mesuré (moins de ST_MIN_HOURS h de scans rapprochés) : 1 098 Light Leather
+        -- vues partir en 5 h ne font pas « 4 877 ventes/j ». On compte comme au PNJ, une quantité fixe.
+        if e.sellTo == "HV" and ok and not s.measured and e.vol > Analysis.CRAFT_VENDOR_PER_DAY then
+          e.vol, e.volWhy = Analysis.CRAFT_VENDOR_PER_DAY, "débit pas encore mesuré"
+        end
+        -- et jamais plus que tes composants + ceux en vente à l'HV ne permettent
+        local supply = craftsFromReagents(r)
+        if supply and supply < e.vol then e.vol, e.volWhy = supply, "limité par les composants" end
         -- une recette que le verdict ne conseille pas (marge sous CRAFT_MARGIN, objet qui ne se vend
         -- pas) ne rapporte rien par jour : pas la peine
         e.daily = e.ok and e.profit * e.vol or 0

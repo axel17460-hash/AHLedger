@@ -3407,4 +3407,111 @@ assert r["used"] == "1,3" and r["after"] == 0 and r["hidden"] is True, r
 assert r["stopped"] == "1", r
 print("OK : vente au PNJ (liste gardée hors de l'HV, cases liées ou verrouillées laissées, arrêt si le marchand ferme)")
 
+# Banque relue à chaque visite (onglets de Forever), photo vide refusée ; artisanat plafonné ;
+# erreurs d'une version précédente oubliées
+bk = lua.eval("""function(ns)
+  local out = {}
+  local c = ns.Prof.Char()
+  local saved = { C = C_Container, Enum = Enum, bank = c.bank, bt = c.bankTime, bags = c.bags }
+  local slots = {}
+  Enum = { BagIndex = { Bank = -1, CharacterBankTab_1 = 6, CharacterBankTab_2 = 7, AccountBankTab_1 = 12 },
+           PlayerInteractionType = { Banker = 8 } }
+  C_Container = {
+    GetContainerNumSlots = function(b) return slots[b] and #slots[b] or 0 end,
+    GetContainerItemInfo = function(b, i)
+      local x = slots[b] and slots[b][i]
+      if x then return { itemID = x[1], stackCount = x[2], isBound = false } end
+    end,
+  }
+  c.bank, c.bankTime = { [4306] = 99 }, 1
+  -- 1. banque ouverte, onglets pas encore arrivés : l'ancienne photo reste, nouvel essai
+  fire("BANKFRAME_OPENED"); runTimers()
+  out.keptWhileEmpty = c.bank[4306] == 99 and c.bankTime == 1
+  -- 2. les onglets arrivent : relue sans /ahl banque ; la banque de compte (12) n'est pas comptée
+  slots[6] = { { 4338, 20 } }
+  slots[7] = { { 4338, 5 }, { 2592, 3 } }
+  slots[12] = { { 2589, 40 } }
+  fire("PLAYERBANKSLOTS_CHANGED"); runTimers()
+  out.tabs = ("%s,%s,%s,%s"):format(tostring(c.bank[4338]), tostring(c.bank[2592]), tostring(c.bank[2589]), tostring(c.bank[4306]))
+  out.dated = c.bankTime == time()
+  -- 3. un objet rangé pendant la visite : relu
+  slots[6][2] = { 4306, 7 }
+  fire("BAG_UPDATE_DELAYED"); runTimers()
+  out.moved = c.bank[4306]
+  -- 3b. cases annoncées mais vides alors que la photo avait des objets : 3 refus, puis acceptée
+  local keep = slots
+  slots = { [6] = { {}, } }
+  C_Container.GetContainerItemInfo = function(b, i) local x = slots[b] and slots[b][i]; if x and x[1] then return { itemID = x[1], stackCount = x[2], isBound = false } end end
+  ns.bankEmptyTries = 0
+  out.emptyRefusedFirst = ns.Bags.ScanBank(true) == false and c.bank[4306] == 7
+  fire("PLAYERBANKSLOTS_CHANGED"); runTimers()
+  out.emptyAccepted = next(c.bank) == nil
+  slots = keep
+  fire("PLAYERBANKSLOTS_CHANGED"); runTimers()
+  fire("BANKFRAME_CLOSED")
+  slots[6][2] = nil
+  fire("BAG_UPDATE_DELAYED"); runTimers()
+  out.closedKept = c.bank[4306] == 7
+  -- 4. filet : le gestionnaire d'interactions seul suffit
+  c.bankTime = 1
+  fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 8); runTimers()
+  out.pim = c.bankTime == time() and ns.bankOpen == true
+  fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 8)
+  out.pimClosed = ns.bankOpen == false
+  C_Container, Enum, c.bank, c.bankTime, c.bags = saved.C, saved.Enum, saved.bank, saved.bt, saved.bags
+  -- 5. erreurs d'une version précédente oubliées au chargement
+  AHLedgerDB.errors = { "09/12 19:14 journal du marché : integer overflow attempting to store 3500000000" }
+  AHLedgerDB.errorsVersion = "0.14.0"
+  local savedMeta = GetAddOnMetadata
+  GetAddOnMetadata = function() return "0.14.1" end
+  fire("ADDON_LOADED", "AHLedger"); runTimers()
+  out.errorsCleared = AHLedgerDB.errors == nil and AHLedgerDB.errorsVersion == "0.14.1"
+  ns.safe("test", function() error("nouvelle") end)
+  fire("ADDON_LOADED", "AHLedger"); runTimers()
+  out.newKept = AHLedgerDB.errors ~= nil and #AHLedgerDB.errors == 1
+  GetAddOnMetadata = savedMeta
+  AHLedgerDB.errors = nil
+  return out
+end""")(ns)
+bk = dict(bk.items())
+print("Banque :", bk)
+assert bk["keptWhileEmpty"] is True, bk
+assert bk["tabs"] == "25,3,nil,nil" and bk["dated"] is True, bk
+assert bk["moved"] == 7 and bk["closedKept"] is True, bk
+assert bk["emptyAccepted"] is True and bk["emptyRefusedFirst"] is True, bk
+assert bk["pim"] is True and bk["pimClosed"] is True, bk
+assert bk["errorsCleared"] is True and bk["newKept"] is True, bk
+print("OK : banque relue à chaque visite (onglets, banque de compte exclue, photo vide refusée), erreurs anciennes oubliées")
+
+cap = lua.eval("""function(ns)
+  local A = ns.Analysis
+  local out = {}
+  local realGet, realRC, realDecide = A.Get, A.ReagentCost, ns.Decide.RawOrCraft
+  local realRecipes = ns.Prof.Recipes
+  local realCount = ns.Bags.Count
+  local measured = false
+  A.Get = function(id)
+    if id == 9001 then return { id = 9001, surePerDay = 4877, measured = measured, price = 108 } end
+    if id == 9002 then return { id = 9002, stock = 697 } end
+  end
+  A.ReagentCost = function(id) if id == 9003 then return 1, "PNJ" end return 7, "HV" end
+  ns.Bags.Count = function() return 0 end
+  ns.Prof.Recipes = function() return { leatherworking = { [9001] = { n = "Light Leather", r = { [9002] = 3, [9003] = 1 }, m = 1 } } } end
+  ns.Decide.RawOrCraft = function() return { raw = 21, cost = 21, base = 21, gain = 87, ok = true, to = "HV",
+                                              ov = { to = "HV", unit = 108 }, sells = { v = "yes" }, craft = 108 } end
+  local function one() for _, e in ipairs(A.Crafts()) do if e.id == 9001 then return e end end end
+  local e = one()
+  out.unmeasured = ("%s,%s"):format(e.vol, e.volWhy)
+  measured = true
+  e = one()
+  out.supply = ("%s,%s"):format(e.vol, e.volWhy)
+  A.Get, A.ReagentCost, ns.Decide.RawOrCraft, ns.Prof.Recipes, ns.Bags.Count = realGet, realRC, realDecide, realRecipes, realCount
+  return out
+end""")(ns)
+cap = dict(cap.items())
+print("Artisanat plafonné :", cap)
+assert cap["unmeasured"] == "20,débit pas encore mesuré", cap
+assert cap["supply"] == "232,limité par les composants", cap
+print("OK : artisanat sans extrapolation sous 12 h de mesure, plafonné par les composants")
+
 print("\nOK : tous les tests de la 1.0 (phases 1, 2, 3 et 5) passent.")

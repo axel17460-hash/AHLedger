@@ -335,7 +335,7 @@ local COL_HELP = {
   ["craft.Fabriqué"] = "Ce que rapporte l'objet fabriqué : HV nette s'il s'y vend vraiment, sinon PNJ.",
   ["craft.Bénéfice"] = "Fabriqué − le plus haut entre Brut et Coût : ce que la fabrication rapporte de plus que vendre les composants tels quels (ou ne pas les acheter).",
   ["craft.Conseil"] = "Fabriquer : l'objet fabriqué bat le plus haut entre Brut et Coût d'au moins 15 % et se vend. Marge faible : gagnant, mais moins de 15 %. Vendre brut : tes composants rapportent plus vendus tels quels.",
-  ["Or/j"] = "Bénéfice × ta part des ventes sûres par jour.",
+  ["Or/j"] = "Bénéfice × ta part des ventes sûres par jour (20/j tant que le débit n'est pas mesuré sur 12 h), jamais plus que tes composants + ceux en vente à l'HV.",
   ["Vendre dès"] = "Prix de mise en vente à partir duquel c'est rentable à l'HV (commission et dépôts perdus compris), ou PNJ.",
   ["journal.Quoi"] = "Achat, Vente (d'un objet que tu avais acheté), Vente farm (objet que tu n'avais pas acheté : tout est gain) ou Expiré (dépôt perdu).",
   ["Métier"] = "Le métier de la recette.",
@@ -600,7 +600,7 @@ local MODES = {
     title = "Artisanat",
     view = "Rentabilité",
     sort = "daily",
-    help = "Matière brute ou fabriqué : pour chaque recette (ouvre chaque fenêtre de métier une fois), Brut = ce que rapportent ses composants vendus bruts ; Fabriqué = ce que rapporte l'objet fabriqué (HV nette s'il s'y vend vraiment, sinon PNJ). Coût = tes composants à leur valeur brute, les autres à leur prix d'achat. Bénéfice = Fabriqué − le plus haut entre Brut et Coût. Fabriquer seulement si le bénéfice dépasse 15 % de ce plus haut et que l'objet se vend. Or/j = bénéfice × ta part des ventes sûres (25 %), ou 20 fabrications/j au PNJ ; Vendre dès = prix de mise en vente rentable à l'HV (commission et dépôts perdus compris), ou PNJ. Niveau et gain de compétence : vue Montée.",
+    help = "Matière brute ou fabriqué : pour chaque recette (ouvre chaque fenêtre de métier une fois), Brut = ce que rapportent ses composants vendus bruts ; Fabriqué = ce que rapporte l'objet fabriqué (HV nette s'il s'y vend vraiment, sinon PNJ). Coût = tes composants à leur valeur brute, les autres à leur prix d'achat. Bénéfice = Fabriqué − le plus haut entre Brut et Coût. Fabriquer seulement si le bénéfice dépasse 15 % de ce plus haut et que l'objet se vend. Or/j = bénéfice × ta part des ventes sûres (25 %), ou 20 fabrications/j au PNJ (20 aussi tant que le débit n'est pas mesuré sur 12 h), plafonné par tes composants + ceux en vente à l'HV ; Vendre dès = prix de mise en vente rentable à l'HV (commission et dépôts perdus compris), ou PNJ. Niveau et gain de compétence : vue Montée.",
     cols = {
       { "Recette", 200, function(e) return itemLabel(e.id, e.s) end, "name" },
       { "Brut", 70, function(e) return ns.money(e.raw) end, "raw", "RIGHT" },
