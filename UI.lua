@@ -17,7 +17,7 @@ local MAX_ROWS = 40 -- lignes créées ; seules celles qui tiennent dans la haut
 -- tableau (en-têtes à TOP) ; l'onglet Opérations intercale au-dessus un bandeau de résumé de BAND_H px
 local TOP, BAND_H = 102, 48
 local VIEW_Y, FILTER_Y = -54, -78
-local MAX_CHIPS = 7 -- boutons de vue et de filtre créés
+local MAX_CHIPS = 8 -- boutons de vue et de filtre créés
 -- panneau de détail sous le tableau : la ligne survolée (ou la première) en entier, plus de texte coupé
 local DETAIL_H = 80
 
@@ -35,7 +35,7 @@ local function class(...)
 end
 local FILTERS = {
   advice = { { "Tout" }, { "Vendre", field("kind", "sell", "test", "npc", "mail", "relist", "flipsell") },
-             { "Acheter", field("kind", "flip", "vendor") }, { "Fabriquer", field("kind", "craft", "craftup") },
+             { "Acheter", field("kind", "flip", "vendor", "suffix", "invest") }, { "Fabriquer", field("kind", "craft", "craftup") },
              { "Farm et métiers", field("kind", "farm", "level") } },
   review = { { "Tout" }, { "À agir", field("verdict", "price", "stop", "loss") }, { "Ça marche", field("verdict", "works", "gain") },
              { "Trop tôt", field("verdict", "early") }, { "En stock", field("verdict", "hold") } },
@@ -67,11 +67,12 @@ local JOURNAL_UNIT = { buy = "achats", sell = "ventes", exp = "enchères", craft
 local ADV_VERB = { sell = "|cff40ff40Vendre à l'HV|r", test = "|cffffd100Tester à l'HV|r", npc = "|cffff5050Vendre au PNJ|r",
                    craftup = "|cffff9900Fabriquer|r", mail = "|cff40ff40Courrier|r", relist = "|cffff8040Reprendre|r",
                    flipsell = "|cff40ff40Vendre (flip)|r", flip = "|cff66ccffFlip HV|r", vendor = "|cff66ccffAcheter PNJ|r",
+                   suffix = "|cff66ccffAcheter (suffixe)|r", invest = "|cff66ccffRéinvestir|r",
                    craft = "|cffff9900Fabriquer|r", farm = "|cffd0b070Farmer|r", level = "|cffb080ffMonter|r" }
 local CONF = { ["prouvé"] = "|cff40ff40prouvé|r", certain = "|cff40ff40certain|r", ["à confirmer"] = "|cffffd100à confirmer|r",
                ["à tester"] = "|cffff9900à tester|r", calcul = "|cffccccccestimé|r" }
 -- un clic sur ces conseils montre l'objet à l'HV (si elle est ouverte) ; les autres ouvrent l'onglet du détail
-local ADV_AT_AH = { sell = true, test = true, relist = true, flip = true, flipsell = true }
+local ADV_AT_AH = { sell = true, test = true, relist = true, flip = true, flipsell = true, suffix = true }
 -- Mes enchères : que faire de chacune
 local AUC_VERDICT = { sold = "|cff40ff40Récupère l'or|r", keep = "|cffccccccLaisse|r", relist = "|cffff8040Annule, remets|r",
                       relistlater = "|cffffd100Remets au retour|r", wait = "|cff66ccffLaisse (bradé)|r", npc = "|cffff5050Laisse, puis PNJ|r" }
@@ -173,14 +174,17 @@ local EMPTY = {
   ledger = "Aucun achat ni vente suivi : tes achats à l'HV sont relevés dès maintenant, tes ventes à ta boîte aux lettres.",
   journal = "Aucun achat ni vente depuis 30 jours. Tes achats sont relevés à l'HV, tes ventes à ta boîte aux lettres.",
   vendor = "Aucun achat PNJ rentable. Les marchands que tu visites sont retenus automatiquement.",
+  suffix = "Aucune enchère sous la valeur de son suffixe. Il faut des ventes vues entre scans à moins de 12 h d'écart pour apprendre ce que vaut chaque suffixe.",
+  invest = "Rien à acheter avec ton or pour l'instant : aucune occasion au dernier scan, ou tes dépôts le prennent déjà.",
   snipe = "Aucune enchère sous le prix de rachat PNJ dans le dernier scan.",
   positions = "Aucun flip suivi. Achète depuis la vue « Flip HV » de l'onglet Marché : chaque achat d'un objet conseillé est noté ici.",
   farm = "Aucune session de farm : tape /ahl farm start avant de farmer, puis /ahl farm stop.",
 }
 local NO_SCAN = "Pas encore de scan sur ce royaume : ouvre l'HV et clique « Scanner l'HV »."
-local NEEDS_SCAN = { market = true, flip = true, snipe = true, vendor = true, craft = true, level = true, farmwhat = true }
+local NEEDS_SCAN = { market = true, flip = true, snipe = true, vendor = true, craft = true, level = true, farmwhat = true,
+                      suffix = true, invest = true }
 -- Onglets qui conseillent un achat : vides sur un scan périmé (Analysis.Stale), avec ce message
-local BUYS = { flip = true, snipe = true, vendor = true }
+local BUYS = { flip = true, snipe = true, vendor = true, suffix = true, invest = true }
 local function staleText()
   local _, age = ns.Analysis.Stale()
   return ("Dernier scan vieux de %.0f h : les enchères bradées qu'il montrait sont sûrement parties, aucun achat n'est conseillé. Rescanne l'HV."):format(age or 0)
@@ -343,6 +347,13 @@ local COL_HELP = {
   ["Composants"] = "Coût des composants, au moins cher entre PNJ et HV.",
   ["Achat PNJ/u"] = "Prix chez le marchand, à l'unité.",
   ["Achat/u"] = "Prix de l'enchère, à l'unité.",
+  ["Comment"] = "Revente PNJ, fabriquer pour le marchand, flip, suffixe ou achat chez un marchand : la vue du même nom donne le détail.",
+  ["Payer max/u"] = "Prix à ne pas dépasser, à l'unité.",
+  ["Engagé"] = "Or à sortir pour cette ligne, plafonné pour ne pas tout miser sur un objet.",
+  ["Gain net"] = "Bénéfice attendu, commission et dépôts perdus déduits.",
+  ["Affiché"] = "Prix de l'enchère au dernier scan.",
+  ["Remettre à"] = "La valeur de la variante, ou juste sous la prochaine enchère du même suffixe si elle est moins chère.",
+  ["suffix.Ventes"] = "Ventes vues qui fondent ce prix.",
   ["Achat total"] = "Prix de toute l'enchère.",
   ["Vendeur"] = "Où acheter.",
   ["snipe.Vendeur"] = "Le joueur qui a mis l'enchère en vente.",
@@ -359,6 +370,11 @@ local COL_HELP = {
   ["Vendus/j"] = "Ventes par jour sur le marché.",
 }
 UI.COL_HELP = COL_HELP
+
+-- Réinvestir : d'où vient chaque achat, et la vue qui le détaille
+local INVEST_KIND = { snipe = "|cff40ff40Revente PNJ|r", npccraft = "|cffff9900Fabriquer, PNJ|r", flip = "|cff66ccffFlip HV|r",
+                      suffix = "|cff66ccffSuffixe|r", vendor = "|cff66ccffAchat PNJ|r" }
+local INVEST_MODE = { snipe = "snipe", npccraft = "craft", flip = "flip", suffix = "suffix", vendor = "vendor" }
 
 local MODES = {
   advice = {
@@ -548,6 +564,72 @@ local MODES = {
       else
         ns.Snipe.Search(e, ("Flip : %s — achète jusqu'à %s/u (%d u.), revends tout de suite à %s/u."):format(
           e.name or "?", ns.money(e.maxBuy), e.qty, ns.money(e.resale)))
+      end
+    end,
+  },
+  suffix = {
+    title = "Suffixes",
+    view = "Suffixes",
+    sort = "profit",
+    help = function()
+      return "Équipement affiché moins cher que ce que vaut son suffixe (beaucoup de vendeurs ne regardent que l'objet de base). « prouvé » : ventes vues de cette variante ; « à tester » : estimé d'après l'objet et le coefficient du suffixe. " .. ns.Suffix.Status() .. "."
+    end,
+    hint = "Clic : rechercher l'objet ; vérifie le suffixe et le prix avant d'acheter",
+    cols = {
+      { "Objet", 230, function(e) return e.label end, "label" },
+      { "Affiché", 76, function(e) return ns.money(e.cost) end, "cost", "RIGHT" },
+      { "Remettre à", 76, function(e) return ns.money(e.resale) end, "resale", "RIGHT" },
+      { "Bénéfice", 80, function(e) return "|cff40ff40" .. ns.money(e.profit) .. "|r" end, "profit", "RIGHT" },
+      { "Ventes", 46, function(e) return tostring(e.n) end, "n", "RIGHT" },
+      { "Sûr ?", 72, function(e) return CONF[e.conf] or e.conf end, "conf" },
+      { "Pourquoi", 180, function(e) return e.why end, "why" },
+    },
+    more = {
+      { "ROI", function(e) return ("%.0f%%"):format(e.roi * 100) end },
+      { "Chance de vente", function(e) return ("%.0f%%"):format(e.p * 100) end },
+      { "Délai (j)", function(e) return ("%.1f"):format(e.days) end },
+    },
+    rows = function()
+      local out = {}
+      for i, e in ipairs(ns.Suffix.Deals()) do out[i] = e end -- copie : le Conseiller lit la même liste, triée par bénéfice
+      return out
+    end,
+    onClick = function(e)
+      ns.Snipe.Search(e, ("Suffixe : cherche « %s » à %s au plus, remets-le à %s."):format(e.label, ns.money(e.cost), ns.money(e.resale)))
+    end,
+  },
+  invest = {
+    title = "Réinvestir",
+    view = "Réinvestir",
+    sort = "rank",
+    help = function() return ns.Invest.Headline() end,
+    helpLong = "L'or dans tes sacs ne rapporte rien. Cette vue répartit celui de ce personnage : d'abord de côté les dépôts de ce que tu as à vendre et 10 % d'imprévus, puis les achats certains (le marchand rachète à prix fixe), puis ceux qui rapportent le plus par pièce et par jour. Au plus 20 % du budget sur un même objet, 8 % si son prix est estimé (50 pa au moins).",
+    hint = "Clic : rechercher l'objet · clic droit : la vue du détail",
+    cols = {
+      { "Objet", 200, function(e) return e.label or itemLabel(e.id) end, "name" },
+      { "Comment", 100, function(e) return INVEST_KIND[e.kind] or e.kind end, "kind" },
+      { "Qté", 40, function(e) return tostring(e.qty) end, "qty", "RIGHT" },
+      { "Payer max/u", 78, function(e) return ns.money(e.price) end, "price", "RIGHT" },
+      { "Engagé", 76, function(e) return ns.money(e.cost) end, "cost", "RIGHT" },
+      { "Gain net", 78, function(e) return "|cff40ff40+" .. ns.money(e.profit) .. "|r" end, "profit", "RIGHT" },
+      { "Pourquoi", 200, function(e) return e.why .. (e.capped and " (quantité réduite à ton budget)" or "") end, "why" },
+    },
+    more = {
+      { "ROI", function(e) return ("%.0f%%"):format(e.roi * 100) end },
+      { "Or de retour (j)", function(e) return e.days < 0.5 and "tout de suite" or ("%.1f"):format(e.days) end },
+      { "Sûr ?", function(e) return CONF[e.conf] or e.conf end },
+    },
+    rows = function()
+      local out = {}
+      for i, e in ipairs((ns.Invest.Plan())) do out[i] = e end -- copie : le tri de la vue ne touche pas au plan
+      return out
+    end,
+    onClick = function(e, button)
+      if button == "RightButton" or e.kind == "npccraft" or e.kind == "vendor" then
+        UI.SetMode(INVEST_MODE[e.kind] or "invest")
+      else
+        ns.Snipe.Search({ id = e.id, name = ns.GetItemInfo(e.id) or e.name }, ("Achète %d × %s à %s/u au plus (gain ~%s)."):format(
+          e.qty, e.label or e.name or "?", ns.money(e.price), ns.money(e.profit)))
       end
     end,
   },
@@ -839,7 +921,7 @@ local TAB_TITLE = { advice = "Aujourd'hui", bags = "Mon stock", review = "Opéra
 -- Onglets à plusieurs vues : une rangée de boutons, un par vue, sous les onglets
 local VIEWS = { bags = { "bags", "auctions" }, review = { "review", "ledger", "journal", "farm" },
                 craft = { "craft", "level" },
-                market = { "market", "flip", "positions", "vendor", "snipe", "farmwhat" } }
+                market = { "market", "invest", "flip", "suffix", "positions", "vendor", "snipe", "farmwhat" } }
 local GROUP = {}
 for tab, list in pairs(VIEWS) do for _, m in ipairs(list) do GROUP[m] = tab end end
 UI.TABS, UI.VIEWS, UI.GROUP, UI.lastView = TABS, VIEWS, GROUP, {}

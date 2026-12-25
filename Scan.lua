@@ -126,11 +126,11 @@ function Scan.OnListUpdate()
 end
 
 local function readRow(i)
-  local name, _, count, _, _, _, _, minBid, minInc, buyout, bid, _, _, owner, ownerFull, _, itemId, hasAllInfo =
+  local name, _, count, quality, _, _, _, minBid, minInc, buyout, bid, _, _, owner, ownerFull, _, itemId, hasAllInfo =
     GetAuctionItemInfo("list", i)
   if not itemId or itemId == 0 or not name then return nil end
   if hasAllInfo == false then return nil end
-  return {
+  local row = {
     id = itemId,
     name = name,
     count = count or 1,
@@ -141,6 +141,10 @@ local function readRow(i)
     owner = ownerFull or owner or "?",
     tl = GetAuctionItemTimeLeft("list", i) or 0,
   }
+  if ns.Suffix and GetAuctionItemLink and quality and quality >= 2 then
+    ns.Suffix.ReadRow(row, quality, GetAuctionItemLink("list", i))
+  end
+  return row
 end
 
 function Scan.ReadChunk()
@@ -282,6 +286,14 @@ ns.on("REPLICATE_ITEM_LIST_UPDATE", function()
   Scan.OnReplicate()
 end)
 
+-- Suffixe d'une ligne d'équipement (Suffix.lua) : lu dans le lien de l'enchère, demandé seulement pour
+-- les objets verts, bleus et violets
+local function readSuffix(row, info, i)
+  if row and ns.Suffix and C_AuctionHouse.GetReplicateItemLink and (info[4] or 0) >= 2 then
+    ns.Suffix.ReadRow(row, info[4], C_AuctionHouse.GetReplicateItemLink(i))
+  end
+end
+
 function Scan.OnReplicate()
   Scan.total = C_AuctionHouse.GetNumReplicateItems()
   Scan.rows, Scan.pending, Scan.index = {}, {}, 0
@@ -292,6 +304,7 @@ function Scan.OnReplicate()
       local info = { C_AuctionHouse.GetReplicateItemInfo(i) }
       local tl = C_AuctionHouse.GetReplicateItemTimeLeft(i)
       local r = info[18] ~= false and rowFromInfo(info, tl and tl + 1)
+      readSuffix(r, info, i)
       if r then Scan.rows[#Scan.rows + 1] = r elseif info[17] then Scan.pending[#Scan.pending + 1] = i end
     end
     Scan.index = last + 1
@@ -306,6 +319,7 @@ function Scan.OnReplicate()
           local info = { C_AuctionHouse.GetReplicateItemInfo(i) }
           local tl = C_AuctionHouse.GetReplicateItemTimeLeft(i)
           local r = rowFromInfo(info, tl and tl + 1)
+          readSuffix(r, info, i)
           if r then Scan.rows[#Scan.rows + 1] = r else still[#still + 1] = i end
         end
         Scan.pending = still -- lignes toujours illisibles : comptées par Scan.Finish
@@ -653,6 +667,7 @@ function Scan.Finish()
   ns.History.Record(db, now, stats, diff, diff and gap or nil)
   ns.History.RecordRecent(db, now, stats)
   ns.Snipe.FromScan(rows, now)
+  if ns.Suffix then ns.safe("suffixes", ns.Suffix.Record, db, rows, now, not (half or holes)) end
 
   -- Snapshots bruts : seulement pour l'export Python (/ahl raw on), car volumineux
   if AHLedgerDB.keepRaw ~= false then

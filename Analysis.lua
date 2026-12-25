@@ -587,6 +587,51 @@ local function craftsFromReagents(r)
 end
 Analysis.CraftsFromReagents = craftsFromReagents
 
+-- Fabriquer pour le marchand : acheter les composants, fabriquer, vendre au PNJ à prix fixe. Bénéfice
+-- certain tant que les composants restent sous un prix (e.maxBuy, quand un seul s'achète à l'HV).
+-- Seulement les recettes que le verdict unique (Decide.RawOrCraft) conseille et destine au PNJ. Le coût
+-- est relu pour toute la quantité (les composants renchérissent en remontant le carnet d'ordres).
+Analysis.NPC_CRAFT_MAX = 20       -- fabrications au plus par conseil
+Analysis.NPC_CRAFT_MIN = 500      -- 5 pa de bénéfice en tout, au moins
+function Analysis.NpcCrafts()
+  local out = {}
+  if Analysis.Stale() then return out end
+  for prof, list in pairs(ns.Prof and ns.Prof.Recipes() or {}) do
+    for outId, r in pairs(list) do
+      local rc = ns.Decide.RawOrCraft(outId, r)
+      local value = ns.Decide.VendorPrice(outId) * (r.m or 1)
+      if rc.ok and rc.to == "PNJ" and value > 0 then
+        local top = math.min(Analysis.NPC_CRAFT_MAX, Analysis.CraftsFromReagents(r) or Analysis.NPC_CRAFT_MAX)
+        local best
+        for n = 1, top do
+          local cost, fixed, ahId, ahK, ahN = 0, 0, nil, nil, 0
+          for rid, k in pairs(r.r or {}) do
+            local c, src = Analysis.ReagentCost(rid, k * n)
+            if not c then cost = nil break end
+            cost = cost + c * k * n
+            if src == "HV" then ahId, ahK, ahN = rid, k, ahN + 1 else fixed = fixed + c * k end
+          end
+          if not cost then break end
+          local profit = value * n - cost
+          if profit > 0 and (not best or profit > best.profit) then
+            best = { id = outId, prof = prof, name = r.n, n = n, cost = cost, profit = profit, value = value,
+                     reagent = ahN == 1 and ahId or nil, maxBuy = ahN == 1 and (value - fixed) / ahK or nil }
+          end
+        end
+        if best and best.profit >= Analysis.NPC_CRAFT_MIN then
+          local meta = best.reagent and AHLedgerDB.items[best.reagent]
+          best.why = ("achète les composants (~%s par fabrication), fabrique, vends au marchand %s%s"):format(
+            ns.money(best.cost / best.n), ns.money(value),
+            best.maxBuy and (" ; rentable tant que %s est sous %s/u"):format(meta and meta.n or "le composant", ns.money(best.maxBuy)) or "")
+          out[#out + 1] = best
+        end
+      end
+    end
+  end
+  table.sort(out, function(a, b) return a.profit > b.profit end)
+  return out
+end
+
 -- Artisanat : recettes relevées à l'ouverture de tes fenêtres de métier
 Analysis.CRAFT_VENDOR_PER_DAY = 20 -- fabrications par jour qu'on compte pour une recette revendue au PNJ
 function Analysis.Crafts()

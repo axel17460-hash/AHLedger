@@ -18,10 +18,10 @@ ns.Advisor = Adv
 Adv.SHORT_LEFT = 2 * 3600      -- enchère qui expire dans moins de 2 h : on attend son retour plutôt que d'annuler
 Adv.CRAFT_MIN_DAILY = 1000     -- recette conseillée : 10 pa par jour au moins
 Adv.WORKS_ST = 0.6             -- bilan : 60 % de tes mises en vente parties = « ça marche »
-Adv.TOP = { flip = 3, vendor = 2, craft = 3, farm = 2 } -- combien d'occasions de chaque sorte dans les conseils
+Adv.TOP = { flip = 3, vendor = 2, craft = 3, farm = 2, suffix = 3, npccraft = 2 } -- combien d'occasions de chaque sorte dans les conseils
 
 -- Ordre des conseils : ce qui se fait tout de suite avec ce que tu as, puis le reste
-Adv.TIER = { mail = 9, sell = 8, relist = 8, flipsell = 8, npc = 7, test = 6, craftup = 6, flip = 5, vendor = 5,
+Adv.TIER = { mail = 9, sell = 8, relist = 8, flipsell = 8, npc = 7, test = 6, craftup = 6, flip = 5, vendor = 5, suffix = 5, invest = 5.5,
              craft = 4, farm = 3, level = 2 }
 
 local function money(c) return ns.money(c) end
@@ -383,6 +383,22 @@ function Adv.Actions()
             money(v.s and v.s.price or 0)), mode = "vendor" })
   end
 
+  -- équipement affiché sous la valeur de son suffixe (Suffix.lua)
+  local sdeals = ns.Suffix and ns.Suffix.Deals() or {}
+  for i = 1, math.min(Adv.TOP.suffix, #sdeals) do
+    local d = sdeals[i]
+    add({ kind = "suffix", id = d.id, label = d.label, qty = 1, price = d.cost, gold = d.profit, conf = d.conf,
+          why = ("affiché %s, remets-le à %s : %s"):format(money(d.cost), money(d.resale), d.why), mode = "suffix" })
+  end
+  -- l'or qui dort : combien en placer, réparti (Invest.lua)
+  if ns.Invest and not stale then
+    local plan, t = ns.Invest.Plan()
+    if #plan > 0 and t.spent >= ns.Invest.IDLE_MIN then
+      add({ kind = "invest", label = ("%d achat%s"):format(#plan, #plan > 1 and "s" or ""), qty = #plan, gold = t.profit,
+            conf = t.sure >= t.profit and "certain" or "calcul", why = ns.Invest.Headline(), mode = "invest" })
+    end
+  end
+
   -- 5. À préparer : fabriquer pour vendre, farmer, monter un métier
   local crafts = {}
   for _, e in ipairs(ns.Analysis.Crafts()) do
@@ -395,6 +411,11 @@ function Adv.Actions()
     add({ kind = "craft", id = e.id, s = e.s, qty = math.max(1, math.floor(e.vol + 0.5)), price = e.cost, gold = e.daily, perDay = true,
           conf = Adv.Conf(sells), why = ("composants %s (bruts ou achetés), rapporte %s net : +%s par fabrication ; %s"):format(money(e.base),
             money(e.value or 0), money(e.profit), sells.why), mode = "craft" })
+  end
+  local npcCrafts = ns.Analysis.NpcCrafts()
+  for i = 1, math.min(Adv.TOP.npccraft, #npcCrafts) do
+    local e = npcCrafts[i]
+    add({ kind = "craft", id = e.id, qty = e.n, price = e.cost / e.n, gold = e.profit, conf = "certain", why = e.why, mode = "craft" })
   end
   local farm = Adv.FarmTargets()
   table.sort(farm, function(a, b) return a.rank > b.rank end)

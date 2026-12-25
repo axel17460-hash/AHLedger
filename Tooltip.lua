@@ -204,16 +204,20 @@ local function buildCompact(id)
   return L
 end
 
-local function addLines(tooltip, id)
+local function addLines(tooltip, id, link)
   if not id or not AHLedgerDB or not ns.ahOpen then return end -- hors de l'HV : rien
   local mode = ns.Options.TooltipMode()
   local shiftHint = mode ~= "detail" and ns.Options.Get("ttShift")
   if mode == "off" then return end
   local now = GetTime and GetTime() or time()
-  local key = mode .. ":" .. id
+  local sid = ns.Suffix and ns.Suffix.FromLink(link)
+  local key = mode .. ":" .. id .. ":" .. (sid or 0)
   local c = cache[key]
   if not (c and c.ver == ns.dataVersion and c.opt == ns.optVersion and now - c.t < 3) then
     c = { t = now, ver = ns.dataVersion, opt = ns.optVersion, lines = mode == "compact" and buildCompact(id) or build(id, mode == "detail") }
+    -- ce que vaut cette variante : la décision, elle, porte sur l'objet toutes variantes confondues
+    local sfx = sid and ns.Suffix.TooltipLine(id, sid)
+    if sfx then table.insert(c.lines, math.min(2, #c.lines + 1), { sfx, r = 0.4, g = 0.8, b = 1 }) end
     cache[key] = c
   end
   if #c.lines == 0 then return end
@@ -233,19 +237,24 @@ local function addLines(tooltip, id)
   tooltip:Show()
 end
 
-local function idFromTooltip(tooltip)
+local function linkFromTooltip(tooltip)
+  if not tooltip.GetItem then return nil end
   local _, link = tooltip:GetItem()
-  return ns.itemIdFromLink(link)
+  return link
 end
 
 if TooltipDataProcessor and Enum and Enum.TooltipDataType then
   TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
     if tooltip == GameTooltip or tooltip == ItemRefTooltip then
-      ns.safe("tooltip", addLines, tooltip, data and data.id or idFromTooltip(tooltip))
+      local link = data and data.hyperlink or linkFromTooltip(tooltip)
+      ns.safe("tooltip", addLines, tooltip, data and data.id or ns.itemIdFromLink(link), link)
     end
   end)
 else
   for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
-    if tt then tt:HookScript("OnTooltipSetItem", function(self) ns.safe("tooltip", addLines, self, idFromTooltip(self)) end) end
+    if tt then tt:HookScript("OnTooltipSetItem", function(self)
+      local link = linkFromTooltip(self)
+      ns.safe("tooltip", addLines, self, ns.itemIdFromLink(link), link)
+    end) end
   end
 end
