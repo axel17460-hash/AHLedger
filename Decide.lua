@@ -364,18 +364,18 @@ Decide.ReagentCost = reagentCost
 -- l'HV, vrai si certains sont à toi. fixId/fixValue : ce composant-là compte fixValue /u (l'objet de tes
 -- sacs dont on décide le sort, à ce que sa vente brute te rapporterait).
 function Decide.RecipeCost(r, fixId, fixValue)
-  local cost, missing, fromAH, own = 0, 0, false, false
+  local cost, missing, fromAH, ownMats = 0, 0, false, false
   for rid, k in pairs(r and r.r or {}) do
     local c, src
     if rid == fixId then c, src = fixValue, "toi" else c, src = reagentCost(rid, k) end
     if c then
       cost = cost + c * k
-      if src == "HV" then fromAH = true elseif src == "toi" then own = true end
+      if src == "HV" then fromAH = true elseif src == "toi" then ownMats = true end
     else
       missing = missing + 1
     end
   end
-  return missing == 0 and cost or nil, missing, fromAH, own
+  return missing == 0 and cost or nil, missing, fromAH, ownMats
 end
 
 -- Objet que tu fabriques : coût de fabrication /u (Decide.RecipeCost : tes propres composants à ce
@@ -392,10 +392,10 @@ function Decide.CraftCost(id, s, sells)
   for prof, list in pairs(ns.Prof.Recipes() or {}) do
     local r = list[id]
     if r and r.r then
-      local cost, _, fromAH, own = Decide.RecipeCost(r)
+      local cost, _, fromAH, ownMats = Decide.RecipeCost(r)
       if cost then
         local unit = cost / (r.m or 1)
-        if not best or unit < best.unit then best = { unit = unit, prof = prof, fromAH = fromAH, own = own } end
+        if not best or unit < best.unit then best = { unit = unit, prof = prof, fromAH = fromAH, own = ownMats } end
       end
     end
   end
@@ -453,11 +453,11 @@ Decide.OutValue = outValue
 function Decide.RawOrCraft(outId, r, fixId, fixValue)
   local raw = 0
   for rid, k in pairs(r and r.r or {}) do raw = raw + (rid == fixId and fixValue or Decide.RawValue(rid)) * k end
-  local cost, missing, fromAH, own = Decide.RecipeCost(r, fixId, fixValue)
+  local cost, missing, fromAH, ownMats = Decide.RecipeCost(r, fixId, fixValue)
   local ov, sells = Decide.OutValue(outId)
   local made = r and r.m or 1
   local e = { raw = raw, craft = ov and ov.unit * made or 0, cost = cost, missing = missing, fromAH = fromAH,
-              own = own, to = ov and ov.to, ov = ov, sells = sells, made = made }
+              own = ownMats, to = ov and ov.to, ov = ov, sells = sells, made = made }
   if cost then
     e.base = math.max(cost, raw)
     e.gain = e.craft - e.base

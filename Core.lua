@@ -273,7 +273,8 @@ local function slash(input)
   if cmd == "" then
     ns.UI.Toggle()
   elseif cmd == "debug" then
-    local canQ, canAll = CanSendAuctionQuery and CanSendAuctionQuery()
+    local canQ, canAll -- pas de « and » ici : il ne garderait que la première valeur
+    if CanSendAuctionQuery then canQ, canAll = CanSendAuctionQuery() end
     ns.print(("HV ouvert (événement) : %s | AuctionFrame : %s | AuctionHouseFrame : %s | QueryAuctionItems : %s | requête : %s, scan complet : %s | royaume : %s"):format(
       tostring(ns.ahOpen),
       AuctionFrame and (AuctionFrame:IsShown() and "visible" or "caché") or "absent",

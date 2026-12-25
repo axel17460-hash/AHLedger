@@ -8,12 +8,13 @@ ignore = {
   "211/_", "211/ADDON",
 }
 -- Variables globales que l'addon crée
-globals = { "AHLedgerDB", "SlashCmdList", "SLASH_AHLEDGER1", "UISpecialFrames", "StaticPopupDialogs" }
+globals = { "AHLedgerDB", "SlashCmdList", "SLASH_AHLEDGER1", "UISpecialFrames", "StaticPopupDialogs",
+  "ITEM_QUALITY_COLORS" } -- complétée par Scan.lua (contournement d'une erreur Blizzard)
 -- API du jeu lues par l'addon (Classic et Retail, selon le client)
 read_globals = {
   "_G", "CreateFrame", "UIParent", "GameTooltip", "ItemRefTooltip", "DEFAULT_CHAT_FRAME", "C_Timer", "time", "date",
   "GetTime", "GetBuildInfo", "GetRealmName", "GetNormalizedRealmName", "UnitFactionGroup", "UnitName", "UnitLevel",
-  "UnitClass", "GetZoneText", "GetMoney", "LibStub", "PlaySound", "SOUNDKIT", "ITEM_QUALITY_COLORS", "ChatFontNormal",
+  "UnitClass", "GetZoneText", "GetMoney", "LibStub", "PlaySound", "SOUNDKIT", "ChatFontNormal",
   "ChatEdit_InsertLink", "IsModifiedClick", "TooltipDataProcessor", "Enum", "C_EventUtils",
   "C_Item", "GetItemInfo",
   "C_AuctionHouse", "QueryAuctionItems", "CanSendAuctionQuery", "GetNumAuctionItems", "GetAuctionItemInfo",
