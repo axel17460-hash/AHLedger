@@ -82,13 +82,15 @@ local function again()
 end
 function step()
   local stop = stopper()
-  if not ns.Analysis.Build(stop) then return again() end
+  if not (ns.Analysis.Build(stop) and ns.Suffix.Build(stop)) then return again() end
   while job.i <= #job.ids do
     local id = job.ids[job.i]
     -- décision gardée dès qu'elle est calculée : un scan pendant le calcul ne fait pas tout refaire d'un coup
     local d = ns.Decide.For(id, math.max(ns.Bags.Count(id), 1))
     if d and ns.Decide.MARKS[d.action] then job.kinds[id] = d.action end
-    if d and d.action == "PNJ" then job.pnj[id] = { unit = d.unit or d.vendor or 0 } end
+    if d and d.action == "PNJ" then job.pnj[id] = { unit = d.unit or d.vendor or 0 }
+    -- une variante part à l'HV, le reste du lot au marchand : worthAH protège la bonne pièce
+    elseif d and d.rest and d.rest.action == "PNJ" then job.pnj[id] = { unit = d.rest.unit } end
     job.i = job.i + 1
     if stop() then return again() end
   end
@@ -116,6 +118,11 @@ end
 function VP.Kind(id)
   local s = VP.Snap()
   return s and s.kinds and s.kinds[id]
+end
+-- L'objet (ou une partie de ses variantes) est à vendre au marchand
+function VP.InPlan(id)
+  local s = VP.Snap()
+  return s and s.pnj and s.pnj[id] ~= nil
 end
 function VP.Verdict(id)
   local s = VP.Snap()
@@ -243,6 +250,8 @@ function VP.UpdateButton()
   local b = VP.button
   if not b then return end
   if not ns.merchantOpen then b:Hide() return end
+  -- prix des suffixes calculés par morceaux d'abord : ouvrir un marchand ne doit pas figer l'image
+  if ns.Suffix and not ns.Suffix.Ready() then ns.Suffix.Warm(VP.UpdateButton) return end
   local plan = VP.Plan()
   if plan.count == 0 or selling then b:Hide() return end
   b:SetText(("Vendre au PNJ : %d (%s)"):format(plan.count, ns.money(plan.total)))

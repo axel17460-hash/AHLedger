@@ -679,7 +679,7 @@ local function compute(id, n)
     local q = math.min(x.n, n)
     if n > q and (d.unit or 0) > 0 then d.rest = { action = d.action, unit = d.unit, n = n - q } end
     d.action, d.qty, d.post, d.unit, d.ahNet = x.v.exact and "HV" or "Tester", q, x.post, x.net, x.net
-    d.reason = ("« %s » : %s"):format(x.v.label, x.v.why)
+    d.reason = ("suffixe « %s », mieux payé que l'objet de base"):format(x.v.label)
     d.variant, d.suspect, d.hold, d.holdAt, d.craft, d.alt, d.margin = x.v.label, nil, nil, nil, nil, nil, nil
     if d.rest then
       d.warn[#d.warn + 1] = ("les %d autres (autre suffixe) : %s %s/u"):format(d.rest.n, d.rest.action, money(d.rest.unit))
@@ -704,19 +704,19 @@ local function compute(id, n)
   end
 
   -- preuves, avec leur source
-  fact(sells.src, sells.why)
-  if ref and refSrc and refName == "son prix d'équilibre" and d.action ~= "PNJ" then
+  if d.variant then fact("scans", x.v.why) else fact(sells.src, sells.why) end
+  if ref and refSrc and refName == "son prix d'équilibre" and d.action ~= "PNJ" and not d.variant then
     fact(refSrc, refUnits and ("équilibre %s/u (%d vendus en %d j)"):format(money(ref), refUnits, refDays)
       or ("équilibre %s/u"):format(money(ref)))
   end
-  if post and d.action ~= "PNJ" and not d.variant then
+  if post and d.action ~= "PNJ" then
     local scanAge = ns.realmDB().lastScanTime and (time() - ns.realmDB().lastScanTime) / 3600
-    fact(scanAge and ("scan il y a %s"):format(scanAge < 1 and "<1 h" or ("%.0f h"):format(scanAge)) or "scan", postWhy)
+    fact(scanAge and ("scan il y a %s"):format(scanAge < 1 and "<1 h" or ("%.0f h"):format(scanAge)) or "scan", d.variant and "prix de ce suffixe" or postWhy)
     if scanAge and scanAge > Decide.STALE_HOURS then
       d.warn[#d.warn + 1] = ("dernier scan il y a %.0f h : rescanne avant de mettre en vente"):format(scanAge)
     end
   end
-  if usual and d.action ~= "PNJ" then fact(usualSrc, ("plus bas habituel %s (%d j)"):format(money(usual), usualDays)) end
+  if usual and d.action ~= "PNJ" and not d.variant then fact(usualSrc, ("plus bas habituel %s (%d j)"):format(money(usual), usualDays)) end
   if vendor > 0 and d.action ~= "PNJ" then fact("jeu", "PNJ " .. money(vendor)) end
   if d.craft then fact(d.craft.src or "jeu", (d.craft.to == "HV" and "objet fabriqué : " or "") .. d.craft.why) end
   local _, listed = mine(id)

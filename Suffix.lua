@@ -28,7 +28,7 @@ Suffix.MULT_MIN = 8         -- ventes d'un suffixe (objets assez vendus) avant d
 Suffix.MULT_LOW, Suffix.MULT_HIGH = 0.4, 2.5
 Suffix.ROI_EXACT = 0.30     -- marge mini, prix prouvé par les ventes de la variante
 Suffix.ROI_EST = 0.75       -- marge mini, prix estimé
-Suffix.DUMP = 0.7           -- sous 70 % de sa valeur, une enchère du même suffixe est bradée : on ne la suit pas
+Suffix.DUMP = 0.75          -- sous 75 % de sa valeur, une enchère du même suffixe est bradée : on ne la suit pas
 Suffix.MIN_PROFIT = 2000    -- 20 pa mini par achat
 Suffix.MISSING_SHARE = 0.02 -- plus de 2 % de liens illisibles : ce scan ne sert pas à compter des ventes
 Suffix.DEFAULT_P = 0.5      -- chance de vente d'une mise en vente, tant qu'elle n'est pas mesurée
@@ -205,56 +205,108 @@ local function median(list)
   return (list[math.floor(m)] + list[math.ceil(m)]) / 2
 end
 
-local model, modelVer, modelKey
--- { items = { [id] = { sold, exp, med, by = { [suffixe] = { prix… } } } }, mult = { [suffixe] = { m, n } }, days }
-function Suffix.Model()
-  local key = ns.realmKey()
-  local db = ns.realmDB()
-  local x = db.sfx or {}
-  -- refait après un scan seulement, pas à chaque achat ou courrier (l'infobulle le lit aussi)
-  local ver = (x.ver or 0) .. ":" .. math.floor(time() / 86400)
-  if model and modelVer == ver and modelKey == key then return model end
-  local since = time() - Suffix.LOG_DAYS * 86400
-  local m = { items = {}, mult = {}, days = 0 }
-  for _, o in ipairs(x.obs or {}) do if o.t >= since then m.days = m.days + o.gap / 86400 end end
-  local ratios = {}
-  for id, str in pairs(x.log or {}) do
-    local it, all = { sold = 0, exp = 0, by = {}, scans = {} }, {}
-    local seenAt = {}
-    for _, e in ipairs(parseLog(str, since)) do
-      if e.sold then
-        local label = Suffix.Label(e.sid, db)
-        it.sold = it.sold + 1
-        it.by[label] = it.by[label] or {}
-        table.insert(it.by[label], e.price)
-        if not seenAt[label .. e.t] then
-          seenAt[label .. e.t] = true
-          it.scans[label] = (it.scans[label] or 0) + 1
-        end
-        all[#all + 1] = e.price
-      else
-        it.exp = it.exp + 1
+-- Le modèle est refait après un scan (et une fois par jour), pas à chaque achat ou courrier. Des milliers
+-- d'objets d'un coup figeraient l'image : Build(stop) avance par morceaux, comme Analysis.Build.
+-- { items = { [id] = { sold, exp, med, by = { [suffixe] = { prix… } }, scans } }, mult = { [suffixe] = { m, n } }, days }
+local model, modelKey
+local building
+local function wantedKey()
+  local x = ns.realmDB().sfx
+  return ("%s:%s:%d"):format(ns.realmKey(), tostring(x and x.ver or 0), math.floor(time() / 86400))
+end
+
+function Suffix.Ready() return model ~= nil and modelKey == wantedKey() end
+
+local function readItem(b, id, str)
+  local m, ratios = b.m, b.ratios
+  local it, all = { sold = 0, exp = 0, by = {}, scans = {} }, {}
+  local seenAt = {}
+  for _, e in ipairs(parseLog(str, b.since)) do
+    if e.sold then
+      local label = Suffix.Label(e.sid, b.db)
+      it.sold = it.sold + 1
+      it.by[label] = it.by[label] or {}
+      table.insert(it.by[label], e.price)
+      if not seenAt[label .. e.t] then
+        seenAt[label .. e.t] = true
+        it.scans[label] = (it.scans[label] or 0) + 1
       end
-    end
-    it.med = median(all)
-    m.items[id] = it
-    local kinds = 0
-    for _ in pairs(it.by) do kinds = kinds + 1 end
-    -- un seul suffixe vendu : le rapport vaudrait toujours 1 et n'apprendrait rien
-    if it.sold >= Suffix.ITEM_MIN and kinds >= 2 then
-      for label, prices in pairs(it.by) do
-        ratios[label] = ratios[label] or {}
-        for _, p in ipairs(prices) do table.insert(ratios[label], p / it.med) end
-      end
+      all[#all + 1] = e.price
+    else
+      it.exp = it.exp + 1
     end
   end
-  for label, list in pairs(ratios) do
+  it.med = median(all)
+  m.items[id] = it
+  local kinds = 0
+  for _ in pairs(it.by) do kinds = kinds + 1 end
+  -- un seul suffixe vendu : le rapport vaudrait toujours 1 et n'apprendrait rien
+  if it.sold >= Suffix.ITEM_MIN and kinds >= 2 then
+    for label, prices in pairs(it.by) do
+      ratios[label] = ratios[label] or {}
+      for _, p in ipairs(prices) do table.insert(ratios[label], p / it.med) end
+    end
+  end
+end
+
+-- stop() vrai = rendre la main (on reprendra là). Sans stop, va au bout. Vrai quand le modèle est prêt.
+function Suffix.Build(stop)
+  if Suffix.Ready() then return true end
+  local key = wantedKey()
+  if not (building and building.key == key) then
+    local db = ns.realmDB()
+    local x = db.sfx or {}
+    local b = { key = key, db = db, log = x.log or {}, ids = {}, i = 0, ratios = {}, since = time() - Suffix.LOG_DAYS * 86400,
+                m = { items = {}, mult = {}, days = 0 } }
+    for id in pairs(b.log) do b.ids[#b.ids + 1] = id end
+    for _, o in ipairs(x.obs or {}) do if o.t >= b.since then b.m.days = b.m.days + o.gap / 86400 end end
+    building = b
+  end
+  local b = building
+  while b.i < #b.ids do
+    b.i = b.i + 1
+    readItem(b, b.ids[b.i], b.log[b.ids[b.i]])
+    if stop and b.i < #b.ids and stop() then return false end
+  end
+  for label, list in pairs(b.ratios) do
     if #list >= Suffix.MULT_MIN then
-      m.mult[label] = { m = math.max(Suffix.MULT_LOW, math.min(Suffix.MULT_HIGH, median(list))), n = #list }
+      b.m.mult[label] = { m = math.max(Suffix.MULT_LOW, math.min(Suffix.MULT_HIGH, median(list))), n = #list }
     end
   end
-  model, modelVer, modelKey = m, ver, key
-  return m
+  model, modelKey, building = b.m, key, nil
+  return true
+end
+
+function Suffix.Model()
+  if not Suffix.Ready() then Suffix.Build() end
+  return model
+end
+
+-- Prépare le modèle sans figer l'image, puis appelle fn (les pastilles des sacs se redessinent)
+local warming
+local waiting = {} -- à appeler une fois prêt, une fois chacun
+function Suffix.Warm(fn)
+  if fn then waiting[fn] = true end
+  if warming then return end
+  warming = true
+  local function go()
+    local clock, n = debugprofilestop, 0
+    local t0 = clock and clock()
+    local done
+    local ok = ns.safe("suffixes", function()
+      done = Suffix.Build(function()
+        if clock then return clock() - t0 > 3 end
+        n = n + 1
+        return n % 25 == 0
+      end)
+    end)
+    if ok and not done then C_Timer.After(0, go) return end
+    warming = false
+    local todo = waiting
+    waiting = {}
+    if ok then for f in pairs(todo) do ns.safe("suffixes", f) end end
+  end
+  C_Timer.After(0, go)
 end
 
 -- Valeur d'une variante : { value, exact, n (ventes qui la fondent), p (chance de vente), days (délai
@@ -291,47 +343,62 @@ function Suffix.Value(id, sid)
   return v
 end
 
--- Prix de mise en vente d'une variante : sa valeur, ou juste sous la moins chère du même suffixe au
--- dernier scan (les tiennes et les bradées à part). Retourne prix, prix net, valeur (v).
-local listed, listedVer, listedKey -- { ["objet:texte"] = { id, sid, prices (triés) } }
+-- Enchères à suffixe du dernier scan, par variante : { ["objet:texte"] = { id, sid, prices (triés) } },
+-- les tiennes comprises (prices() les retire). Relues seulement après un scan.
+local listed, listedKey
 local function listings()
   local db = ns.realmDB()
   local x = db.sfx
   local list = x and (x.part or x.last)
   -- le dernier scan n'a pas donné de liens : ces enchères sont celles d'un scan plus ancien
   if not list or list.t ~= db.lastScanTime then return {} end
-  local key = ns.realmKey()
-  if listed and listedVer == ns.dataVersion and listedKey == key then return listed end
-  local own = {} -- ["objet:prix"] = nombre de tes enchères
-  local mineList = ns.Prof.Char().auctions
-  for _, a in ipairs(mineList and mineList.list or {}) do
-    if a.unit and a.qty == 1 and not a.sold and (not a.left or mineList.t + a.left > time()) then
-      local ok = ("%d:%.0f"):format(a.id, a.unit)
-      own[ok] = (own[ok] or 0) + 1
-    end
-  end
+  local key = ("%s:%s"):format(ns.realmKey(), tostring(x.ver))
+  if listed and listedKey == key then return listed end
   local pairsBy = {}
   for k, e in pairs(unpackList(list.s)) do
     local id, sid, price = splitKey(k)
     local pk = id .. ":" .. Suffix.Label(sid, db)
     local g = pairsBy[pk]
     if not g then g = { id = id, sid = sid, prices = {} }; pairsBy[pk] = g end
-    -- tes propres enchères ne sont ni à racheter ni des concurrentes
-    local mine = own[("%d:%.0f"):format(id, price)] or 0
-    for _ = 1, e.c - mine do g.prices[#g.prices + 1] = price end
+    for _ = 1, e.c do g.prices[#g.prices + 1] = price end
   end
   for _, g in pairs(pairsBy) do table.sort(g.prices) end
-  listed, listedVer, listedKey = pairsBy, ns.dataVersion, key
+  listed, listedKey = pairsBy, key
   return pairsBy
 end
 
+-- Tes enchères d'équipement en cours : { ["objet:prix"] = nombre }
+local function ownListings()
+  local own = {}
+  local data = ns.Prof.Char().auctions
+  for _, a in ipairs(data and data.list or {}) do
+    if a.unit and a.qty == 1 and not a.sold and (not a.left or data.t + a.left > time()) then
+      local k = ("%d:%.0f"):format(a.id, a.unit)
+      own[k] = (own[k] or 0) + 1
+    end
+  end
+  return own
+end
+
+-- Prix d'une variante sans tes propres enchères : ni à racheter, ni des concurrentes
+local function others(g, own)
+  local out, skip = {}, {}
+  for _, p in ipairs(g and g.prices or {}) do
+    local k = ("%d:%.0f"):format(g.id, p)
+    if (skip[k] or 0) < (own[k] or 0) then skip[k] = (skip[k] or 0) + 1 else out[#out + 1] = p end
+  end
+  return out
+end
+
+-- Prix de mise en vente d'une variante : sa valeur, ou juste sous la moins chère du même suffixe au
+-- dernier scan (les tiennes et les bradées à part). Retourne prix, prix net, valeur (v).
 function Suffix.Post(id, sid)
   local v = Suffix.Value(id, sid)
   if not v then return nil end
   local g = listings()[id .. ":" .. v.label]
   -- une enchère bradée (souvent celle que tu viens d'acheter, encore dans le dernier scan) ne fixe pas le prix
   local first
-  for _, p in ipairs(g and g.prices or {}) do
+  for _, p in ipairs(others(g, ownListings())) do
     if p >= v.value * Suffix.DUMP then first = p break end
   end
   local post = math.max(1, math.floor(first and math.min(v.value, first - 1) or v.value))
@@ -347,10 +414,12 @@ function Suffix.Deals()
   local key = ns.realmKey()
   if deals and dealsVer == ns.dataVersion and dealsKey == key then return deals end
   local out = {}
+  local own = ownListings()
   for _, g in pairs(listings()) do
+    local prices = others(g, own)
     local v = Suffix.Value(g.id, g.sid)
-    if v and #g.prices > 0 then
-      local cost, nextP = g.prices[1], g.prices[2]
+    if v and #prices > 0 then
+      local cost, nextP = prices[1], prices[2]
       local resale = math.floor(nextP and math.min(v.value, nextP - 1) or v.value)
       local net = ns.Analysis.NetAt(resale, nil, ns.Decide.VendorPrice(g.id), v.p)
       local profit = net - cost
@@ -371,7 +440,9 @@ end
 
 -- Infobulle : un fait (à combien part cette variante), pas un conseil de plus
 function Suffix.TooltipLine(id, sid)
-  local v = id and sid and Suffix.Value(id, sid)
+  if not (id and sid) then return nil end
+  if not Suffix.Ready() then Suffix.Warm() return nil end -- au prochain survol
+  local v = Suffix.Value(id, sid)
   if not v then return nil end
   return ("Avec « %s » : part à ~%s (%s)"):format(v.label, money(v.value), v.exact and ("%d ventes vues"):format(v.n) or "estimé")
 end

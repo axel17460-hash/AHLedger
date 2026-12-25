@@ -89,13 +89,25 @@ function Marks.KindFor(itemID, bag, slot)
   if mode == "off" then return nil end
   if bound(bag, slot) then return nil end
   -- hors de l'HV : la photo de ta dernière visite, sans rien recalculer
+  local sid = bag and slot and ns.Suffix and ns.Suffix.FromLink((select(4, ns.Bags.SlotItem(bag, slot))))
   if not ns.ahOpen then
-    local kind = ns.VentePNJ and ns.VentePNJ.Kind(itemID)
-    -- cette pièce a un suffixe recherché : pas de pastille PNJ, comme le bouton de vente
-    if kind == "PNJ" and bag and slot and ns.VentePNJ.WorthAH(bag, slot, itemID) then return "HV" end
-    return kind
+    local VP = ns.VentePNJ
+    if not VP then return nil end
+    if not (bag and slot and VP.InPlan(itemID)) then return VP.Kind(itemID) end
+    if sid then
+      -- cette pièce a peut-être un suffixe recherché : on le saura une fois le modèle prêt, calculé par
+      -- morceaux (d'un coup, ouvrir les sacs figeait l'image). En attendant, pas de pastille PNJ.
+      if not ns.Suffix.Ready() then ns.Suffix.Warm(Marks.Refresh) return nil end
+      if ns.Decide.Variant(itemID, sid) then return "HV" end
+    end
+    return "PNJ"
   end
   local c = ns.Bags.Compare(itemID)
+  -- la décision porte sur ta meilleure variante : les autres pièces du même objet ont la leur
+  local d = c and c.d
+  if d and d.variant and bag and slot and not (sid and ns.Decide.Variant(itemID, sid)) then
+    return d.rest and ns.Decide.MARKS[d.rest.action] and d.rest.action or nil
+  end
   return c and c.kind
 end
 
@@ -191,7 +203,7 @@ function warmStep()
   local stop = stopper()
   -- l'analyse du royaume d'abord, par morceaux : les pastilles et le bilan des verdicts la lisent
   local wantVerdicts = needsVerdicts() and not verdictsReady()
-  if (needsKind() or wantVerdicts) and not ns.Analysis.Build(stop) then return again() end
+  if (needsKind() or wantVerdicts) and not (ns.Analysis.Build(stop) and ns.Suffix.Build(stop)) then return again() end
   if needsKind() then
     local seen = {}
     for _, info in pairs(Marks.info) do

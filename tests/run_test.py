@@ -3620,12 +3620,35 @@ sx = lua.eval("""function(ns)
   local savedOpt = AHLedgerDB.opt
   AHLedgerDB.opt = nil
   out.marks = tostring(ns.BagMarks.KindFor(8101, 0, 1)) .. "," .. tostring(ns.BagMarks.KindFor(8101, 0, 2))
+  -- modèle pas prêt (après /reload) : la pastille ne calcule rien d'un coup, elle attend le calcul par morceaux
+  db.sfx.ver = db.sfx.ver + 1
+  local cold = tostring(ns.BagMarks.KindFor(8101, 0, 1)) .. "," .. tostring(S.Ready())
+  runTimers()
+  out.cold = cold .. " > " .. tostring(S.Ready()) .. "," .. tostring(ns.BagMarks.KindFor(8101, 0, 1))
+  local steps = 0
+  db.sfx.ver = db.sfx.ver + 1
+  while not S.Build(function() return true end) do steps = steps + 1 end
+  out.steps = steps
+  -- à l'HV : chaque case a sa pastille, et la photo garde le reste du lot pour le marchand
+  ns.ahOpen = true
+  c.bags, c.bagSfx = { [8101] = 2 }, { [8101] = { [1201] = 1 } }
+  ns.dataVersion = ns.dataVersion + 1
+  out.atAH = tostring(ns.BagMarks.KindFor(8101, 0, 1)) .. "," .. tostring(ns.BagMarks.KindFor(8101, 0, 2))
+  ns.VentePNJ.Snapshot(); runTimers()
+  out.snap = tostring(c.sellSnap.kinds[8101]) .. "," .. tostring(c.sellSnap.pnj[8101] ~= nil)
+  ns.ahOpen = false
+  out.why = ns.Decide.Why(ns.Decide.For(8101, 2))
   AHLedgerDB.opt = savedOpt
   ns.Bags.ScanBags(true)
   out.bagSfx = c.bagSfx[8101] and c.bagSfx[8101][1201]
   C_Container, c.sellSnap, c.bags, c.bagSfx = savedC, savedSnap, saved.bags, nil
   AHLedgerDB.items[8101].s = 100; ITEMS[8101][2] = 100
   ns.dataVersion = ns.dataVersion + 1
+  -- achetée à 71 % de sa valeur, encore affichée au dernier scan : elle ne fait pas baisser ton prix
+  local lastS, lastV = db.sfx.last.s, db.sfx.ver
+  db.sfx.last.s, db.sfx.ver = "8101:1201:198800:1:4", lastV + 1
+  out.dump = S.Post(8101, 1201)
+  db.sfx.last.s, db.sfx.ver = lastS, lastV + 2
   -- l'enchère bradée est la tienne : ni achat, ni concurrente
   c.auctions = { t = time(), list = { { id = 8101, qty = 1, unit = 65000, left = 9999 } } }
   ns.dataVersion = ns.dataVersion + 1
@@ -3671,6 +3694,9 @@ assert sx["value"] == "280000,true,3,0.89", sx
 assert sx["early"] == "false", sx
 assert sx["decide"].startswith("PNJ > HV x1 à ") and sx["decide"].endswith("reste PNJ"), sx
 assert sx["vendor"] == "1,2" and sx["marks"] == "HV,PNJ" and sx["bagSfx"] == 1, sx
+assert sx["cold"] == "nil,false > true,HV" and sx["steps"] == 5, sx
+assert sx["atAH"] == "HV,PNJ" and sx["snap"] == "HV,true" and sx["dump"] == 280000, sx
+assert "of the Bear" in sx["why"] and "jamais vu" not in sx["why"], sx
 assert sx["shrunk"] == 0 and sx["unread"] == 0, sx
 assert sx["est"].endswith(",false") and int(sx["est"].split(",")[0]) > 200000, sx
 assert "Test Wand 8101 of the Bear 65000 280000 prouvé" in sx["deals"], sx
