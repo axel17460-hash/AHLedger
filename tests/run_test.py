@@ -3518,7 +3518,7 @@ print("OK : artisanat sans extrapolation sous 12 h de mesure, plafonné par les 
 sx = lua.eval("""function(ns)
   local S, Scan, A = ns.Suffix, ns.Scan, ns.Analysis
   local db, c = ns.realmDB(), ns.Prof.Char()
-  local saved = { sfx = db.sfx, last = db.lastScanTime, auc = c.auctions, C = C_AuctionHouse, fin = Scan.Finish }
+  local saved = { bags = c.bags, sfx = db.sfx, last = db.lastScanTime, auc = c.auctions, C = C_AuctionHouse, fin = Scan.Finish }
   local out = {}
   local NAMES = { [1201] = "of the Bear", [1202] = "of the Eagle", [1203] = "of the Bear" }
   for id = 8101, 8106 do ITEMS[id] = { "Test Wand " .. id, 100, 2 }; AHLedgerDB.items[id] = { n = "Test Wand " .. id, s = 100, q = 2 } end
@@ -3582,6 +3582,10 @@ sx = lua.eval("""function(ns)
   local p = {}
   for i = 1, 5 do p[i] = ("%d,1202,%d,s"):format(time() - i, 100000) end
   db.sfx.log[8106] = table.concat(p, ";")
+  -- 3 ventes, mais moins de 12 h de scans rapprochés : pas encore « prouvé »
+  db.sfx.ver = db.sfx.ver + 1
+  out.early = tostring(S.Value(8101, 1201).exact)
+  table.insert(db.sfx.obs, { t = time(), gap = 40000 })
   advance(1800)
   scan({ { 8101, 1201, 65000 }, { 8101, 1203, 300000 }, { 8101, 1202, 65000 }, { 8106, 1201, 40000 }, { 8102, 1201, 270000 } })
   local v = S.Value(8101, 1201)
@@ -3594,6 +3598,34 @@ sx = lua.eval("""function(ns)
   out.deals = table.concat(names, " | ")
   out.profit = d[2] and math.floor(d[2].profit + 0.5) or d[1] and math.floor(d[1].profit + 0.5)
   out.tip = S.TooltipLine(8101, 1201)
+  -- repris 6 po par le marchand : Decide met la variante à l'HV, pas au marchand avec le lot ; l'autre
+  -- pièce, sans suffixe recherché, garde sa décision
+  AHLedgerDB.items[8101].s = 60000; ITEMS[8101][2] = 60000
+  c.bags = { [8101] = 2 }
+  ns.dataVersion = ns.dataVersion + 1
+  c.bagSfx = nil
+  local before = ns.Decide.For(8101, 2)
+  c.bagSfx = { [8101] = { [1203] = 1 } }
+  ns.bagVersion = (ns.bagVersion or 0) + 1
+  local after = ns.Decide.For(8101, 2)
+  out.decide = ("%s > %s x%d à %d, reste %s"):format(before.action, after.action, after.qty, after.post, after.rest and after.rest.action or "-")
+  -- chez le marchand, photo d'avant l'achat (tout au PNJ) : la case au bon suffixe n'est pas vendue
+  local savedC, savedSnap = C_Container, c.sellSnap
+  C_Container = { GetContainerNumSlots = function(b) return b == 0 and 2 or 0 end,
+    GetContainerItemInfo = function(b, i) return { itemID = 8101, stackCount = 1, hyperlink = link(8101, i == 1 and 1201 or 0) } end }
+  c.sellSnap = { t = time(), kinds = { [8101] = "PNJ" }, pnj = { [8101] = { unit = 60000 } } }
+  local plan = ns.VentePNJ.Plan()
+  out.vendor = ("%d,%d"):format(#plan.list, plan.list[1] and plan.list[1].slot or 0)
+  ns.ahOpen = false
+  local savedOpt = AHLedgerDB.opt
+  AHLedgerDB.opt = nil
+  out.marks = tostring(ns.BagMarks.KindFor(8101, 0, 1)) .. "," .. tostring(ns.BagMarks.KindFor(8101, 0, 2))
+  AHLedgerDB.opt = savedOpt
+  ns.Bags.ScanBags(true)
+  out.bagSfx = c.bagSfx[8101] and c.bagSfx[8101][1201]
+  C_Container, c.sellSnap, c.bags, c.bagSfx = savedC, savedSnap, saved.bags, nil
+  AHLedgerDB.items[8101].s = 100; ITEMS[8101][2] = 100
+  ns.dataVersion = ns.dataVersion + 1
   -- l'enchère bradée est la tienne : ni achat, ni concurrente
   c.auctions = { t = time(), list = { { id = 8101, qty = 1, unit = 65000, left = 9999 } } }
   ns.dataVersion = ns.dataVersion + 1
@@ -3611,6 +3643,15 @@ sx = lua.eval("""function(ns)
   out.adv = adv
   local rep = ns.Export.Build()
   out.report = rep:find("Équipement sous la valeur de son suffixe", 1, true) ~= nil and rep:find("Test Wand 8101 of the Bear : affiché", 1, true) ~= nil
+  -- marché rétréci (3 scans refusés ou partiels) : nouvelle référence, aucune vente ; lien pas chargé : pas une vente
+  local function sold() local n = 0; for _, str in pairs(db.sfx.log) do n = n + select(2, str:gsub(",s", "")) end return n end
+  local n0 = sold()
+  advance(600)
+  S.Record(db, { { id = 8103, count = 1, buyout = 5, tl = 4, sid = 1201 } }, time(), true, true)
+  out.shrunk = sold() - n0
+  advance(600)
+  S.Record(db, { { id = 8103, noLink = true }, { id = 8104, count = 1, buyout = 5, tl = 4, sid = 1201 } }, time(), true)
+  out.unread = sold() - n0
   -- scan périmé : plus rien
   db.lastScanTime = time() - 86400
   ns.dataVersion = ns.dataVersion + 1
@@ -3627,6 +3668,10 @@ assert sx["read"] == "3,1201,0,nil,nil,true" and sx["name"] == "of the Bear", sx
 assert sx["first"] == "T,1201,280000,s / T,1202,50000,e", sx
 assert sx["partial"] == "T,1201,280000,s,true", sx
 assert sx["value"] == "280000,true,3,0.89", sx
+assert sx["early"] == "false", sx
+assert sx["decide"].startswith("PNJ > HV x1 à ") and sx["decide"].endswith("reste PNJ"), sx
+assert sx["vendor"] == "1,2" and sx["marks"] == "HV,PNJ" and sx["bagSfx"] == 1, sx
+assert sx["shrunk"] == 0 and sx["unread"] == 0, sx
 assert sx["est"].endswith(",false") and int(sx["est"].split(",")[0]) > 200000, sx
 assert "Test Wand 8101 of the Bear 65000 280000 prouvé" in sx["deals"], sx
 assert "Test Wand 8106 of the Bear 40000" in sx["deals"] and "à tester" in sx["deals"], sx
@@ -3660,6 +3705,7 @@ iv = lua.eval("""function(ns)
   -- 10 sacs avec les 60 étoffes à 20c (150c de coût, +50c chacun) ; au-delà l'étoffe est à 40c : à perte
   out.npc = ("%d,%d,%d,%.1f"):format(n.n, n.cost, n.profit, n.maxBuy)
   ok = false
+  ns.dataVersion = ns.dataVersion + 1
   out.npcNo = #A.NpcCrafts() -- le verdict unique dit non : pas de conseil
   A.NPC_CRAFT_MIN = 500
   -- répartition : 10 g, 1 g de dépôts, 1 g d'imprévus = 8 g à placer
@@ -3687,6 +3733,21 @@ iv = lua.eval("""function(ns)
   out.plan, t = show(100000)
   out.sum = ("%d,%d,%d"):format(t.budget, t.spent, t.left)
   out.poor = show(10000)
+  -- la même enchère vue par deux modules n'est comptée qu'une fois ; un composant réservé par une
+  -- fabrication n'est pas aussi flippé
+  local savedFlips, savedDeals, savedSn = A.Flips, ns.Suffix.Deals, db.snipes
+  local savedVP = D.VendorPrice
+  D.VendorPrice = function() return 12000 end
+  db.snipes = { { kind = "achat", id = 8306, name = "V", count = 1, cost = 10000, value = 12000, profit = 2000 } }
+  ns.Suffix.Deals = function() return { { id = 8306, name = "V", label = "V of the Bear", cost = 10000, resale = 30000, profit = 20000, days = 2, exact = false, conf = "à tester", why = "" } } end
+  A.NpcCrafts = function() return { { id = 8307, name = "Sac", n = 1, cost = 1000, profit = 600, why = "", ah = { [8303] = true } } } end
+  ns.dataVersion = ns.dataVersion + 1
+  local t2
+  out.once, t2 = show(100000)
+  out.onceSure = t2.sure
+  A.Flips, ns.Suffix.Deals, db.snipes, D.VendorPrice = savedFlips, savedDeals, savedSn, savedVP
+  A.NpcCrafts = function() return {} end
+  ns.dataVersion = ns.dataVersion + 1
   out.poorText = I.Headline(10000)
   -- la vue se trie sans déranger le plan gardé en cache
   local saveMoney = GetMoney
@@ -3710,9 +3771,11 @@ iv = {k: strip(v) if isinstance(v, str) else v for k, v in iv.items()}
 print("Réinvestir :", iv)
 assert iv["npc"] == "10,1500,500,28.3" and iv["npcNo"] == 0, iv
 # certain d'abord (30 000) ; puis par marge et par jour, plafonds 20 % (16 000) et 8 % (6 400) :
-# « V » passe (5 000), « W » (7 000) dépasse son plafond, « Rapide » : 4 unités sur les 10 qui manquent
-assert iv["plan"] == "snipe:8301 x1 30000 | suffix:8306 x1 5000 | flip:8302 x4 16000 | flip:8303 x10 10000", iv
-assert iv["sum"] == "80000,61000,19000", iv
+# « V » passe (5 000), « W » (7 000) dépasse son plafond, « Rapide » : 4 unités sur les 10 qui
+# manquent ; « Lent », débit pas mesuré : plafond de 8 % aussi
+assert iv["plan"] == "snipe:8301 x1 30000 | suffix:8306 x1 5000 | flip:8302 x4 16000 | flip:8303 x6 6000", iv
+assert iv["sum"] == "80000,57000,23000", iv
+assert iv["once"] == "npccraft:8307 x1 1000 | suffix:8306 x1 10000 | flip:8302 x4 16000" and iv["onceSure"] == 2600, iv
 assert iv["poor"] == "" and "vends d'abord" in iv["poorText"], iv
 assert iv["stale"] == "" and iv["ui"] and iv["advice"], iv
 print("OK : fabriquer pour le marchand (prix plafond du composant), or réparti (dépôts de côté, certain d'abord, plafonds)")

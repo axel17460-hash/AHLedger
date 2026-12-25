@@ -299,7 +299,8 @@ end
 
 local cache, cacheKey
 function Adv.Actions()
-  local key = tostring(ns.dataVersion) .. ":" .. tostring(ns.bagVersion)
+  -- l'or, à la pièce près : la ligne « Réinvestir » le cite
+  local key = ("%s:%s:%d"):format(tostring(ns.dataVersion), tostring(ns.bagVersion), math.floor((GetMoney and GetMoney() or 0) / 10000))
   if cache and cacheKey == key then return cache end
   local out = {}
   local function add(e) e.rank = (Adv.TIER[e.kind] or 0) * 1e12 + math.max(e.gold or 0, 0); out[#out + 1] = e end

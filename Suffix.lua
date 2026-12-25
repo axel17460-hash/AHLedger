@@ -19,13 +19,16 @@ local Suffix = {}
 ns.Suffix = Suffix
 
 Suffix.LOG_DAYS = 30
-Suffix.LOG_MAX = 60         -- enchères au sort connu gardées par objet
-Suffix.EXACT_MIN = 3        -- ventes de la variante exacte avant de croire à son prix
+Suffix.LOG_MAX = 30         -- enchères au sort connu gardées par objet
+Suffix.EXACT_MIN = 3        -- ventes de la variante exacte avant de croire à son prix…
+Suffix.EXACT_SCANS = 2      -- … vues à 2 scans différents au moins (un vendeur qui retire 3 enchères d'un coup)
+Suffix.MIN_HOURS = 12       -- … et 12 h de scans rapprochés, comme partout ailleurs
 Suffix.ITEM_MIN = 5         -- ventes de l'objet, toutes variantes, avant d'estimer
 Suffix.MULT_MIN = 8         -- ventes d'un suffixe (objets assez vendus) avant de croire à son coefficient
 Suffix.MULT_LOW, Suffix.MULT_HIGH = 0.4, 2.5
 Suffix.ROI_EXACT = 0.30     -- marge mini, prix prouvé par les ventes de la variante
 Suffix.ROI_EST = 0.75       -- marge mini, prix estimé
+Suffix.DUMP = 0.7           -- sous 70 % de sa valeur, une enchère du même suffixe est bradée : on ne la suit pas
 Suffix.MIN_PROFIT = 2000    -- 20 pa mini par achat
 Suffix.MISSING_SHARE = 0.02 -- plus de 2 % de liens illisibles : ce scan ne sert pas à compter des ventes
 Suffix.DEFAULT_P = 0.5      -- chance de vente d'une mise en vente, tant qu'elle n'est pas mesurée
@@ -116,12 +119,15 @@ local function append(x, id, events, since)
   x.log[id] = #parts > 0 and table.concat(parts, ";") or nil
 end
 
--- rows : les lignes du scan ; complete : faux pour un scan partiel (pas de ventes comptées)
-function Suffix.Record(db, rows, now, complete)
+-- rows : les lignes du scan ; complete : faux pour un scan partiel (pas de ventes comptées) ; newRef :
+-- le marché a rétréci, ce scan devient la référence (ses enchères absentes ne sont pas des ventes)
+function Suffix.Record(db, rows, now, complete, newRef)
   local cur, tried, missing, seen = {}, 0, 0, 0
+  local unread = {} -- objets dont un lien n'était pas chargé : leurs enchères « disparues » sont peut-être là
   for _, r in ipairs(rows) do
     if r.noLink then
       tried, missing = tried + 1, missing + 1
+      unread[r.id] = true
     elseif r.sid then
       tried = tried + 1
       if r.sid ~= 0 then
@@ -134,8 +140,15 @@ function Suffix.Record(db, rows, now, complete)
       end
     end
   end
+  if newRef and db.sfx then db.sfx.last = nil end -- même sans liens : l'ancien grand scan ne sert plus
   if tried == 0 then return end -- scan sans liens : rien à en dire
   local x = store(db)
+  x.ver = (x.ver or 0) + 1
+  if newRef then
+    x.seen, x.tried, x.missing = seen, tried, missing
+    x.last, x.part = { t = now, s = packList(cur) }, nil
+    return
+  end
   x.seen, x.tried, x.missing = seen, tried, missing
   if missing > math.max(20, tried * Suffix.MISSING_SHARE) then complete = false end
   if not complete then
@@ -157,7 +170,7 @@ function Suffix.Record(db, rows, now, complete)
       local gone = e.c - (cur[key] and cur[key].c or 0)
       if gone > 0 then
         local id, sid, price = splitKey(key)
-        local p = ns.Scan.ExpireOdds(e.tl, gap)
+        local p = not unread[id] and ns.Scan.ExpireOdds(e.tl, gap)
         local sold
         if p and p >= 1 then sold = false
         elseif p and p <= 0 and not posted[id .. ":" .. sid] then sold = true end
@@ -196,21 +209,28 @@ local model, modelVer, modelKey
 -- { items = { [id] = { sold, exp, med, by = { [suffixe] = { prix… } } } }, mult = { [suffixe] = { m, n } }, days }
 function Suffix.Model()
   local key = ns.realmKey()
-  if model and modelVer == ns.dataVersion and modelKey == key then return model end
   local db = ns.realmDB()
   local x = db.sfx or {}
+  -- refait après un scan seulement, pas à chaque achat ou courrier (l'infobulle le lit aussi)
+  local ver = (x.ver or 0) .. ":" .. math.floor(time() / 86400)
+  if model and modelVer == ver and modelKey == key then return model end
   local since = time() - Suffix.LOG_DAYS * 86400
   local m = { items = {}, mult = {}, days = 0 }
   for _, o in ipairs(x.obs or {}) do if o.t >= since then m.days = m.days + o.gap / 86400 end end
   local ratios = {}
   for id, str in pairs(x.log or {}) do
-    local it, all = { sold = 0, exp = 0, by = {} }, {}
+    local it, all = { sold = 0, exp = 0, by = {}, scans = {} }, {}
+    local seenAt = {}
     for _, e in ipairs(parseLog(str, since)) do
       if e.sold then
         local label = Suffix.Label(e.sid, db)
         it.sold = it.sold + 1
         it.by[label] = it.by[label] or {}
         table.insert(it.by[label], e.price)
+        if not seenAt[label .. e.t] then
+          seenAt[label .. e.t] = true
+          it.scans[label] = (it.scans[label] or 0) + 1
+        end
         all[#all + 1] = e.price
       else
         it.exp = it.exp + 1
@@ -233,7 +253,7 @@ function Suffix.Model()
       m.mult[label] = { m = math.max(Suffix.MULT_LOW, math.min(Suffix.MULT_HIGH, median(list))), n = #list }
     end
   end
-  model, modelVer, modelKey = m, ns.dataVersion, key
+  model, modelVer, modelKey = m, ver, key
   return m
 end
 
@@ -247,7 +267,7 @@ function Suffix.Value(id, sid)
   local own = it.by[label]
   local v = { label = label }
   if it.sold + it.exp >= Suffix.ITEM_MIN then v.p = math.min(0.95, it.sold / (it.sold + it.exp)) else v.p = Suffix.DEFAULT_P end
-  if own and #own >= Suffix.EXACT_MIN then
+  if own and #own >= Suffix.EXACT_MIN and it.scans[label] >= Suffix.EXACT_SCANS and m.days * 24 >= Suffix.MIN_HOURS then
     local copy = {}
     for i, p in ipairs(own) do copy[i] = p end
     v.value, v.exact, v.n = median(copy), true, #own
@@ -266,22 +286,22 @@ function Suffix.Value(id, sid)
     v.why = ("estimé : l'objet part à %s avec un suffixe moyen (%d ventes), ce suffixe vaut × %.1f (%d ventes)"):format(
       money(base), it.sold, mu.m, mu.n)
   end
-  v.days = math.max(0.5, math.min(14, m.days / v.n))
+  -- délai : le rythme de cette variante seule, pas celui de l'objet
+  v.days = math.max(0.5, math.min(14, m.days / math.max(own and #own or 0, 1)))
   return v
 end
 
--------------------------------------------------------------------------------
--- Enchères sous la valeur de leur variante (dernier scan)
--------------------------------------------------------------------------------
-local deals, dealsVer, dealsKey
-function Suffix.Deals()
+-- Prix de mise en vente d'une variante : sa valeur, ou juste sous la moins chère du même suffixe au
+-- dernier scan (les tiennes et les bradées à part). Retourne prix, prix net, valeur (v).
+local listed, listedVer, listedKey -- { ["objet:texte"] = { id, sid, prices (triés) } }
+local function listings()
   local db = ns.realmDB()
   local x = db.sfx
   local list = x and (x.part or x.last)
   -- le dernier scan n'a pas donné de liens : ces enchères sont celles d'un scan plus ancien
-  if not list or list.t ~= db.lastScanTime or ns.Analysis.Stale() then return {} end
+  if not list or list.t ~= db.lastScanTime then return {} end
   local key = ns.realmKey()
-  if deals and dealsVer == ns.dataVersion and dealsKey == key then return deals end
+  if listed and listedVer == ns.dataVersion and listedKey == key then return listed end
   local own = {} -- ["objet:prix"] = nombre de tes enchères
   local mineList = ns.Prof.Char().auctions
   for _, a in ipairs(mineList and mineList.list or {}) do
@@ -300,11 +320,36 @@ function Suffix.Deals()
     local mine = own[("%d:%.0f"):format(id, price)] or 0
     for _ = 1, e.c - mine do g.prices[#g.prices + 1] = price end
   end
+  for _, g in pairs(pairsBy) do table.sort(g.prices) end
+  listed, listedVer, listedKey = pairsBy, ns.dataVersion, key
+  return pairsBy
+end
+
+function Suffix.Post(id, sid)
+  local v = Suffix.Value(id, sid)
+  if not v then return nil end
+  local g = listings()[id .. ":" .. v.label]
+  -- une enchère bradée (souvent celle que tu viens d'acheter, encore dans le dernier scan) ne fixe pas le prix
+  local first
+  for _, p in ipairs(g and g.prices or {}) do
+    if p >= v.value * Suffix.DUMP then first = p break end
+  end
+  local post = math.max(1, math.floor(first and math.min(v.value, first - 1) or v.value))
+  return post, (ns.Analysis.NetAt(post, nil, ns.Decide.VendorPrice(id), v.p)), v
+end
+
+-------------------------------------------------------------------------------
+-- Enchères sous la valeur de leur variante (dernier scan)
+-------------------------------------------------------------------------------
+local deals, dealsVer, dealsKey
+function Suffix.Deals()
+  if ns.Analysis.Stale() then return {} end
+  local key = ns.realmKey()
+  if deals and dealsVer == ns.dataVersion and dealsKey == key then return deals end
   local out = {}
-  for _, g in pairs(pairsBy) do
+  for _, g in pairs(listings()) do
     local v = Suffix.Value(g.id, g.sid)
     if v and #g.prices > 0 then
-      table.sort(g.prices)
       local cost, nextP = g.prices[1], g.prices[2]
       local resale = math.floor(nextP and math.min(v.value, nextP - 1) or v.value)
       local net = ns.Analysis.NetAt(resale, nil, ns.Decide.VendorPrice(g.id), v.p)

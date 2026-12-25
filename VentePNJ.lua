@@ -32,6 +32,14 @@ local function slotFull(bag, slot)
 end
 VP.SlotFull = slotFull
 
+-- La case porte un suffixe qui se vend mieux à l'HV : la photo est par objet, toutes variantes, et la
+-- pièce a pu arriver (courrier) après la fermeture de l'HV. On ne la vend jamais avec le lot.
+local function worthAH(bag, slot, id)
+  local _, _, _, link = ns.Bags.SlotItem(bag, slot)
+  return ns.Decide.Variant(id, ns.Suffix and ns.Suffix.FromLink(link)) ~= nil
+end
+VP.WorthAH = worthAH
+
 local function useItem(bag, slot)
   local C = C_Container
   if C and C.UseContainerItem then return C.UseContainerItem(bag, slot) end
@@ -124,7 +132,7 @@ function VP.Plan()
   for _, bag in ipairs(ns.Bags.BagList()) do
     for slot = 1, ns.Bags.NumSlots(bag) do
       local id, n, isBound, locked, noValue = slotFull(bag, slot)
-      if id and s.pnj[id] and not isBound and not locked and not noValue then
+      if id and s.pnj[id] and not isBound and not locked and not noValue and not worthAH(bag, slot, id) then
         out.list[#out.list + 1] = { bag = bag, slot = slot, id = id, n = n }
         if not out.items[id] then out.count = out.count + 1 end
         out.items[id] = (out.items[id] or 0) + n
@@ -177,7 +185,7 @@ function VP.Sell()
     job2.i = job2.i + 1
     -- la case doit toujours contenir le même objet (tu as pu bouger tes sacs)
     local id, n, isBound, locked = slotFull(e.bag, e.slot)
-    if id == e.id and not isBound and not locked then
+    if id == e.id and not isBound and not locked and not worthAH(e.bag, e.slot, id) then
       useItem(e.bag, e.slot)
       job2.sold, job2.n = job2.sold + 1, job2.n + (n or 0)
     end

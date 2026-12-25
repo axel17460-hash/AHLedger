@@ -1404,7 +1404,7 @@ function UI.SetMode(mode)
     local m = views[i]
     if m and #views > 1 then
       b.mode = m
-      local w = fitButton(b, MODES[m].view or MODES[m].title, 70)
+      local w = fitButton(b, MODES[m].view or MODES[m].title, 60)
       b:ClearAllPoints()
       b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", vx, VIEW_Y)
       ns.Look.Selected(b, m == mode)

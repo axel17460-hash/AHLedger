@@ -532,9 +532,19 @@ function Analysis.Stale()
   return not age or age > ns.Decide.STALE_HOURS, age
 end
 
+-- Gardés par version des données : le Conseiller et Réinvestir les lisent à chaque changement de sac.
+-- Toujours une nouvelle liste (les vues la trient sur place).
+local flipCache, flipKey
+local function copyList(t)
+  local out = {}
+  for i, e in ipairs(t) do out[i] = e end
+  return out
+end
 function Analysis.Flips()
   local db, out = ns.realmDB(), {}
   if not db.book or Analysis.Stale() then return out end
+  local key = tostring(ns.dataVersion) .. ":" .. ns.realmKey()
+  if flipCache and flipKey == key then return copyList(flipCache) end
   local mine = ns.Tracker and ns.Tracker.Holds() or {}
   for id, s in pairs(Analysis.All().byId) do
     local f = Analysis.FlipFor(s, ns.Scan.UnpackBook(db.book[id]))
@@ -543,7 +553,8 @@ function Analysis.Flips()
       out[#out + 1] = f
     end
   end
-  return out
+  flipCache, flipKey = out, key
+  return copyList(out)
 end
 
 -- Coût d'achat /u de k unités d'un composant : le moins cher entre le PNJ (si connu) et l'HV. À l'HV,
@@ -593,9 +604,12 @@ Analysis.CraftsFromReagents = craftsFromReagents
 -- est relu pour toute la quantité (les composants renchérissent en remontant le carnet d'ordres).
 Analysis.NPC_CRAFT_MAX = 20       -- fabrications au plus par conseil
 Analysis.NPC_CRAFT_MIN = 500      -- 5 pa de bénéfice en tout, au moins
+local npcCache, npcKey
 function Analysis.NpcCrafts()
   local out = {}
   if Analysis.Stale() then return out end
+  local key = ("%s:%s:%s"):format(tostring(ns.dataVersion), tostring(ns.bagVersion), ns.realmKey())
+  if npcCache and npcKey == key then return copyList(npcCache) end
   for prof, list in pairs(ns.Prof and ns.Prof.Recipes() or {}) do
     for outId, r in pairs(list) do
       local rc = ns.Decide.RawOrCraft(outId, r)
@@ -605,16 +619,17 @@ function Analysis.NpcCrafts()
         local best
         for n = 1, top do
           local cost, fixed, ahId, ahK, ahN = 0, 0, nil, nil, 0
+          local ah = {} -- composants pris à l'HV : Réinvestir ne les achète pas une deuxième fois
           for rid, k in pairs(r.r or {}) do
             local c, src = Analysis.ReagentCost(rid, k * n)
             if not c then cost = nil break end
             cost = cost + c * k * n
-            if src == "HV" then ahId, ahK, ahN = rid, k, ahN + 1 else fixed = fixed + c * k end
+            if src == "HV" then ahId, ahK, ahN, ah[rid] = rid, k, ahN + 1, true else fixed = fixed + c * k end
           end
           if not cost then break end
           local profit = value * n - cost
           if profit > 0 and (not best or profit > best.profit) then
-            best = { id = outId, prof = prof, name = r.n, n = n, cost = cost, profit = profit, value = value,
+            best = { id = outId, prof = prof, name = r.n, n = n, cost = cost, profit = profit, value = value, ah = ah,
                      reagent = ahN == 1 and ahId or nil, maxBuy = ahN == 1 and (value - fixed) / ahK or nil }
           end
         end
@@ -629,7 +644,8 @@ function Analysis.NpcCrafts()
     end
   end
   table.sort(out, function(a, b) return a.profit > b.profit end)
-  return out
+  npcCache, npcKey = out, key
+  return copyList(out)
 end
 
 -- Artisanat : recettes relevées à l'ouverture de tes fenêtres de métier

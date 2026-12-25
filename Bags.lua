@@ -19,27 +19,35 @@ local function slotItem(bag, slot)
   local C = C_Container
   if C and C.GetContainerItemInfo then
     local i = C.GetContainerItemInfo(bag, slot)
-    if i then return i.itemID, i.stackCount, i.isBound end
+    if i then return i.itemID, i.stackCount, i.isBound, i.hyperlink end
     return nil
   end
   if GetContainerItemInfo then
     local _, count, _, _, _, _, link, _, _, id, isBound = GetContainerItemInfo(bag, slot)
-    return id or ns.itemIdFromLink(link), count, isBound
+    return id or ns.itemIdFromLink(link), count, isBound, link
   end
 end
 
--- Contenu des sacs donnés : { [id] = nombre } (objets liés exclus), et le nombre de cases lues
+-- Contenu des sacs donnés : { [id] = nombre } (objets liés exclus), le nombre de cases lues, et les
+-- variantes d'équipement { [id] = { [suffixe] = nombre } } (Decide leur donne leur propre prix)
 local function read(bagList)
-  local out, slots = {}, 0
+  local out, slots, sfx = {}, 0, {}
   for _, bag in ipairs(bagList) do
     local n = numSlots(bag)
     slots = slots + n
     for slot = 1, n do
-      local id, count, bound = slotItem(bag, slot)
-      if id and not bound then out[id] = (out[id] or 0) + (count or 1) end
+      local id, count, bound, link = slotItem(bag, slot)
+      if id and not bound then
+        out[id] = (out[id] or 0) + (count or 1)
+        local sid = ns.Suffix and ns.Suffix.FromLink(link)
+        if sid then
+          sfx[id] = sfx[id] or {}
+          sfx[id][sid] = (sfx[id][sid] or 0) + 1
+        end
+      end
     end
   end
-  return out, slots
+  return out, slots, sfx
 end
 
 -- Sacs portés : 0 (sac à dos) à 4, plus le sac de composants (5) sur les clients récents comme
@@ -78,7 +86,8 @@ Bags.NumSlots, Bags.SlotItem = numSlots, slotItem
 
 function Bags.ScanBags(silent)
   local c = ns.Prof.Char()
-  c.bags = read(bagList())
+  local _
+  c.bags, _, c.bagSfx = read(bagList())
   -- Avant la 0.9, le sac de composants était lu avec la banque : on retire une fois son contenu de
   -- l'ancienne photo de la banque (refaite proprement à ta prochaine visite)
   if c.bank and (c.bankLayout or 1) < 2 and lastBag() >= 5 then
@@ -98,7 +107,7 @@ end
 -- effacerait la bonne.
 function Bags.ScanBank(silent)
   local c = ns.Prof.Char()
-  local bank, slots = read(bankList())
+  local bank, slots, sfx = read(bankList())
   if slots == 0 then return false end
   -- cases annoncées mais encore vides alors que la photo précédente avait des objets : les onglets
   -- ne sont sans doute pas encore arrivés (un nouvel essai suit)
@@ -107,7 +116,7 @@ function Bags.ScanBank(silent)
     return false
   end
   ns.bankEmptyTries = 0
-  c.bank = bank
+  c.bank, c.bankSfx = bank, sfx
   c.bankLayout = 2
   ns.bagVersion = (ns.bagVersion or 0) + 1
   c.bankTime = time()
@@ -185,6 +194,16 @@ end
 function Bags.Count(id)
   local c = ns.Prof.Char()
   return ((c.bags or {})[id] or 0) + ((c.bank or {})[id] or 0)
+end
+
+-- Variantes à suffixe que tu as de cet objet : { [suffixe] = nombre }, ou nil
+function Bags.Suffixes(id)
+  local c = ns.Prof.Char()
+  local a, b = (c.bagSfx or {})[id], (c.bankSfx or {})[id]
+  if not (a and b) then return a or b end
+  local out = {}
+  for _, t in ipairs({ a, b }) do for sid, n in pairs(t) do out[sid] = (out[sid] or 0) + n end end
+  return out
 end
 
 -- Pastille d'un objet des sacs : { kind = décision } ou nil (garder, attendre, rien à dire)

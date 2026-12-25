@@ -667,7 +667,7 @@ function Scan.Finish()
   ns.History.Record(db, now, stats, diff, diff and gap or nil)
   ns.History.RecordRecent(db, now, stats)
   ns.Snipe.FromScan(rows, now)
-  if ns.Suffix then ns.safe("suffixes", ns.Suffix.Record, db, rows, now, not (half or holes)) end
+  if ns.Suffix then ns.safe("suffixes", ns.Suffix.Record, db, rows, now, not (half or holes), newRef) end
 
   -- Snapshots bruts : seulement pour l'export Python (/ahl raw on), car volumineux
   if AHLedgerDB.keepRaw ~= false then
