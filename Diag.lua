@@ -112,6 +112,12 @@ function Diag.Addons(lines)
   local dapi = type(D) == "table" and type(D.API) == "table" and D.API
   if dapi and dapi.major then vers[#vers + 1] = ("API Daylight %s.%s"):format(tostring(dapi.major), tostring(dapi.minor or "?")) end
   if #vers > 0 then lines[#lines + 1] = "Versions : " .. table.concat(vers, " · ") end
+  -- suffixes d'équipement : lus dans le lien des enchères du scan complet
+  if ns.Suffix then
+    check((C_AuctionHouse and C_AuctionHouse.GetReplicateItemLink or GetAuctionItemLink) and true or false,
+      "Suffixes d'équipement lisibles au scan", "GetReplicateItemLink absent : vue Suffixes vide")
+    lines[#lines + 1] = "Suffixes : " .. ns.Suffix.Status()
+  end
   -- Midas : source facultative du prix d'équilibre et des chances de vente (lecture seule)
   if ns.MidasLink then lines[#lines + 1] = "Midas : " .. ns.MidasLink.Status() end
 

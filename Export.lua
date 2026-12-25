@@ -105,6 +105,29 @@ function Export.Build()
   end
 
   add("")
+  add("## Équipement sous la valeur de son suffixe (dernier scan)")
+  if ns.Suffix then
+    local deals = sorted(ns.Suffix.Deals(), "profit", Export.TOP.flip)
+    add(ns.Suffix.Status())
+    if #deals == 0 then add(staleWhy() or "aucun") end
+    for _, d in ipairs(deals) do
+      add("%s : affiché %s, remettre à %s, bénéfice %s (ROI %.0f%%, %s) — %s", plain(d.label), g(d.cost), g(d.resale), g(d.profit),
+        d.roi * 100, d.conf, plain(d.why))
+    end
+  end
+
+  add("")
+  add("## Réinvestir l'or de ce personnage")
+  if ns.Invest then
+    local plan = ns.Invest.Plan()
+    add(plain(ns.Invest.Headline()))
+    for _, e in ipairs(plan) do
+      add("%s [%s] : %d à %s/u au plus, engagé %s, gain net %s, retour en %.1f j — %s", plain(e.label or nameOf(e.id)), e.kind, e.qty,
+        g(e.price), g(e.cost), g(e.profit), e.days, plain(e.why))
+    end
+  end
+
+  add("")
   add("## Artisanat (recettes connues)")
   local crafts = {}
   add("classées par or/jour possible : bénéfice × ta part des ventes sûres (25 %), ou 20 fabrications/j revendues au PNJ (20 aussi à l'HV tant que le débit n'est pas mesuré sur 12 h), jamais plus que tes composants + ceux en vente à l'HV ; 0 si le verdict n'est pas « fabriquer » (marge sous 15 %, ou l'objet ne se vend pas)")

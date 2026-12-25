@@ -89,8 +89,25 @@ function Marks.KindFor(itemID, bag, slot)
   if mode == "off" then return nil end
   if bound(bag, slot) then return nil end
   -- hors de l'HV : la photo de ta dernière visite, sans rien recalculer
-  if not ns.ahOpen then return ns.VentePNJ and ns.VentePNJ.Kind(itemID) end
+  local sid = bag and slot and ns.Suffix and ns.Suffix.FromLink((select(4, ns.Bags.SlotItem(bag, slot))))
+  if not ns.ahOpen then
+    local VP = ns.VentePNJ
+    if not VP then return nil end
+    if not (bag and slot and VP.InPlan(itemID)) then return VP.Kind(itemID) end
+    if sid then
+      -- cette pièce a peut-être un suffixe recherché : on le saura une fois le modèle prêt, calculé par
+      -- morceaux (d'un coup, ouvrir les sacs figeait l'image). En attendant, pas de pastille PNJ.
+      if not ns.Suffix.Ready() then ns.Suffix.Warm(Marks.Refresh) return nil end
+      if ns.Decide.Variant(itemID, sid) then return "HV" end
+    end
+    return "PNJ"
+  end
   local c = ns.Bags.Compare(itemID)
+  -- la décision porte sur ta meilleure variante : les autres pièces du même objet ont la leur
+  local d = c and c.d
+  if d and d.variant and bag and slot and not (sid and ns.Decide.Variant(itemID, sid)) then
+    return d.rest and ns.Decide.MARKS[d.rest.action] and d.rest.action or nil
+  end
   return c and c.kind
 end
 
@@ -186,7 +203,7 @@ function warmStep()
   local stop = stopper()
   -- l'analyse du royaume d'abord, par morceaux : les pastilles et le bilan des verdicts la lisent
   local wantVerdicts = needsVerdicts() and not verdictsReady()
-  if (needsKind() or wantVerdicts) and not ns.Analysis.Build(stop) then return again() end
+  if (needsKind() or wantVerdicts) and not (ns.Analysis.Build(stop) and ns.Suffix.Build(stop)) then return again() end
   if needsKind() then
     local seen = {}
     for _, info in pairs(Marks.info) do
@@ -237,7 +254,7 @@ local function paint(slot, info)
     info = nil -- autre objet : rien en attendant
   end
   if m then m.item = info and info.itemID end
-  local kind = info and not isBound and Marks.KindFor(info.itemID)
+  local kind = info and not isBound and Marks.KindFor(info.itemID, info.bag, info.slot)
   local v = info and not isBound and Marks.VerdictFor(info.itemID)
   -- pas de verdict du bilan : la bande dit où vendre (HV ou PNJ), bandes allumées
   local sale = not v and kind and ns.Options.Get("bagVerdicts") and Marks.SALE[kind]

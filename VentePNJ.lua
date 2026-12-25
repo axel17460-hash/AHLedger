@@ -32,6 +32,14 @@ local function slotFull(bag, slot)
 end
 VP.SlotFull = slotFull
 
+-- La case porte un suffixe qui se vend mieux à l'HV : la photo est par objet, toutes variantes, et la
+-- pièce a pu arriver (courrier) après la fermeture de l'HV. On ne la vend jamais avec le lot.
+local function worthAH(bag, slot, id)
+  local _, _, _, link = ns.Bags.SlotItem(bag, slot)
+  return ns.Decide.Variant(id, ns.Suffix and ns.Suffix.FromLink(link)) ~= nil
+end
+VP.WorthAH = worthAH
+
 local function useItem(bag, slot)
   local C = C_Container
   if C and C.UseContainerItem then return C.UseContainerItem(bag, slot) end
@@ -74,13 +82,15 @@ local function again()
 end
 function step()
   local stop = stopper()
-  if not ns.Analysis.Build(stop) then return again() end
+  if not (ns.Analysis.Build(stop) and ns.Suffix.Build(stop)) then return again() end
   while job.i <= #job.ids do
     local id = job.ids[job.i]
     -- décision gardée dès qu'elle est calculée : un scan pendant le calcul ne fait pas tout refaire d'un coup
     local d = ns.Decide.For(id, math.max(ns.Bags.Count(id), 1))
     if d and ns.Decide.MARKS[d.action] then job.kinds[id] = d.action end
-    if d and d.action == "PNJ" then job.pnj[id] = { unit = d.unit or d.vendor or 0 } end
+    if d and d.action == "PNJ" then job.pnj[id] = { unit = d.unit or d.vendor or 0 }
+    -- une variante part à l'HV, le reste du lot au marchand : worthAH protège la bonne pièce
+    elseif d and d.rest and d.rest.action == "PNJ" then job.pnj[id] = { unit = d.rest.unit } end
     job.i = job.i + 1
     if stop() then return again() end
   end
@@ -109,6 +119,11 @@ function VP.Kind(id)
   local s = VP.Snap()
   return s and s.kinds and s.kinds[id]
 end
+-- L'objet (ou une partie de ses variantes) est à vendre au marchand
+function VP.InPlan(id)
+  local s = VP.Snap()
+  return s and s.pnj and s.pnj[id] ~= nil
+end
 function VP.Verdict(id)
   local s = VP.Snap()
   local k = s and s.verdicts and s.verdicts[id]
@@ -124,7 +139,7 @@ function VP.Plan()
   for _, bag in ipairs(ns.Bags.BagList()) do
     for slot = 1, ns.Bags.NumSlots(bag) do
       local id, n, isBound, locked, noValue = slotFull(bag, slot)
-      if id and s.pnj[id] and not isBound and not locked and not noValue then
+      if id and s.pnj[id] and not isBound and not locked and not noValue and not worthAH(bag, slot, id) then
         out.list[#out.list + 1] = { bag = bag, slot = slot, id = id, n = n }
         if not out.items[id] then out.count = out.count + 1 end
         out.items[id] = (out.items[id] or 0) + n
@@ -177,7 +192,7 @@ function VP.Sell()
     job2.i = job2.i + 1
     -- la case doit toujours contenir le même objet (tu as pu bouger tes sacs)
     local id, n, isBound, locked = slotFull(e.bag, e.slot)
-    if id == e.id and not isBound and not locked then
+    if id == e.id and not isBound and not locked and not worthAH(e.bag, e.slot, id) then
       useItem(e.bag, e.slot)
       job2.sold, job2.n = job2.sold + 1, job2.n + (n or 0)
     end
@@ -235,6 +250,8 @@ function VP.UpdateButton()
   local b = VP.button
   if not b then return end
   if not ns.merchantOpen then b:Hide() return end
+  -- prix des suffixes calculés par morceaux d'abord : ouvrir un marchand ne doit pas figer l'image
+  if ns.Suffix and not ns.Suffix.Ready() then ns.Suffix.Warm(VP.UpdateButton) return end
   local plan = VP.Plan()
   if plan.count == 0 or selling then b:Hide() return end
   b:SetText(("Vendre au PNJ : %d (%s)"):format(plan.count, ns.money(plan.total)))

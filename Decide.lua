@@ -364,18 +364,18 @@ Decide.ReagentCost = reagentCost
 -- l'HV, vrai si certains sont à toi. fixId/fixValue : ce composant-là compte fixValue /u (l'objet de tes
 -- sacs dont on décide le sort, à ce que sa vente brute te rapporterait).
 function Decide.RecipeCost(r, fixId, fixValue)
-  local cost, missing, fromAH, own = 0, 0, false, false
+  local cost, missing, fromAH, ownMats = 0, 0, false, false
   for rid, k in pairs(r and r.r or {}) do
     local c, src
     if rid == fixId then c, src = fixValue, "toi" else c, src = reagentCost(rid, k) end
     if c then
       cost = cost + c * k
-      if src == "HV" then fromAH = true elseif src == "toi" then own = true end
+      if src == "HV" then fromAH = true elseif src == "toi" then ownMats = true end
     else
       missing = missing + 1
     end
   end
-  return missing == 0 and cost or nil, missing, fromAH, own
+  return missing == 0 and cost or nil, missing, fromAH, ownMats
 end
 
 -- Objet que tu fabriques : coût de fabrication /u (Decide.RecipeCost : tes propres composants à ce
@@ -392,10 +392,10 @@ function Decide.CraftCost(id, s, sells)
   for prof, list in pairs(ns.Prof.Recipes() or {}) do
     local r = list[id]
     if r and r.r then
-      local cost, _, fromAH, own = Decide.RecipeCost(r)
+      local cost, _, fromAH, ownMats = Decide.RecipeCost(r)
       if cost then
         local unit = cost / (r.m or 1)
-        if not best or unit < best.unit then best = { unit = unit, prof = prof, fromAH = fromAH, own = own } end
+        if not best or unit < best.unit then best = { unit = unit, prof = prof, fromAH = fromAH, own = ownMats } end
       end
     end
   end
@@ -453,11 +453,11 @@ Decide.OutValue = outValue
 function Decide.RawOrCraft(outId, r, fixId, fixValue)
   local raw = 0
   for rid, k in pairs(r and r.r or {}) do raw = raw + (rid == fixId and fixValue or Decide.RawValue(rid)) * k end
-  local cost, missing, fromAH, own = Decide.RecipeCost(r, fixId, fixValue)
+  local cost, missing, fromAH, ownMats = Decide.RecipeCost(r, fixId, fixValue)
   local ov, sells = Decide.OutValue(outId)
   local made = r and r.m or 1
   local e = { raw = raw, craft = ov and ov.unit * made or 0, cost = cost, missing = missing, fromAH = fromAH,
-              own = own, to = ov and ov.to, ov = ov, sells = sells, made = made }
+              own = ownMats, to = ov and ov.to, ov = ov, sells = sells, made = made }
   if cost then
     e.base = math.max(cost, raw)
     e.gain = e.craft - e.base
@@ -539,6 +539,28 @@ local function craftUp(id, n, raw)
           end
         end
       end
+    end
+  end
+  return best
+end
+
+-- Équipement à suffixe : la variante que tu as vaut-elle mieux à l'HV que chez le marchand ? Le prix
+-- et les ventes de l'objet mélangent toutes ses variantes : une « of the Bear » recherchée passait au
+-- marchand avec les autres. Retourne { sid, post, net, v } ou nil.
+function Decide.Variant(id, sid)
+  if not (ns.Suffix and id and sid) then return nil end
+  local post, net, v = ns.Suffix.Post(id, sid)
+  if post and net > Decide.VendorPrice(id) * Decide.VENDOR_EDGE then return { sid = sid, post = post, net = net, v = v } end
+end
+
+-- La meilleure de tes variantes de cet objet, et combien tu en as (même suffixe)
+local function bestVariant(id)
+  local best
+  for sid, k in pairs(ns.Bags and ns.Bags.Suffixes(id) or {}) do
+    local x = Decide.Variant(id, sid)
+    if x then
+      if best and best.v.label == x.v.label then best.n = best.n + k
+      elseif not best or x.net > best.net then x.n = k; best = x end
     end
   end
   return best
@@ -650,6 +672,20 @@ local function compute(id, n)
     d.reason = ("%s rapporte %s/u au lieu de %s"):format(up.name, money(up.perUnit), money(raw))
   end
 
+  -- une de tes variantes à suffixe se vend mieux que le lot : c'est elle qu'on met en vente, à son prix ;
+  -- les autres gardent la décision d'avant (d.rest)
+  local x = bestVariant(id)
+  if x and x.net > (d.action ~= "Attendre" and d.unit or 0) then
+    local q = math.min(x.n, n)
+    if n > q and (d.unit or 0) > 0 then d.rest = { action = d.action, unit = d.unit, n = n - q } end
+    d.action, d.qty, d.post, d.unit, d.ahNet = x.v.exact and "HV" or "Tester", q, x.post, x.net, x.net
+    d.reason = ("suffixe « %s », mieux payé que l'objet de base"):format(x.v.label)
+    d.variant, d.suspect, d.hold, d.holdAt, d.craft, d.alt, d.margin = x.v.label, nil, nil, nil, nil, nil, nil
+    if d.rest then
+      d.warn[#d.warn + 1] = ("les %d autres (autre suffixe) : %s %s/u"):format(d.rest.n, d.rest.action, money(d.rest.unit))
+    end
+  end
+
   -- ce que tu en as acheté ou fabriqué : vendre sous son prix de revient se dit (la décision ne change
   -- pas : l'or payé est déjà dépensé, garder ne le rendra pas)
   local basis = Decide.UnitCost(id, ownedCount(id) + (select(2, mine(id)) or 0))
@@ -661,26 +697,26 @@ local function compute(id, n)
   end
 
   -- projection de la mise en vente conseillée : en combien de temps elle part, ses chances, sa durée
-  if post and (d.action == "HV" or d.action == "Tester") and ns.Market then
+  if post and not d.variant and (d.action == "HV" or d.action == "Tester") and ns.Market then
     local hours, hSrc = ns.Market.Hours(id, post, d.qty, s, pinfo and pinfo.ahead)
     d.proj = { odds = pSrc and p or nil, oddsSrc = pSrc, oddsN = pN, hours = hours, hoursSrc = hSrc,
                dur = ns.Market.Duration(hours) }
   end
 
   -- preuves, avec leur source
-  fact(sells.src, sells.why)
-  if ref and refSrc and refName == "son prix d'équilibre" and d.action ~= "PNJ" then
+  if d.variant then fact("scans", x.v.why) else fact(sells.src, sells.why) end
+  if ref and refSrc and refName == "son prix d'équilibre" and d.action ~= "PNJ" and not d.variant then
     fact(refSrc, refUnits and ("équilibre %s/u (%d vendus en %d j)"):format(money(ref), refUnits, refDays)
       or ("équilibre %s/u"):format(money(ref)))
   end
   if post and d.action ~= "PNJ" then
     local scanAge = ns.realmDB().lastScanTime and (time() - ns.realmDB().lastScanTime) / 3600
-    fact(scanAge and ("scan il y a %s"):format(scanAge < 1 and "<1 h" or ("%.0f h"):format(scanAge)) or "scan", postWhy)
+    fact(scanAge and ("scan il y a %s"):format(scanAge < 1 and "<1 h" or ("%.0f h"):format(scanAge)) or "scan", d.variant and "prix de ce suffixe" or postWhy)
     if scanAge and scanAge > Decide.STALE_HOURS then
       d.warn[#d.warn + 1] = ("dernier scan il y a %.0f h : rescanne avant de mettre en vente"):format(scanAge)
     end
   end
-  if usual and d.action ~= "PNJ" then fact(usualSrc, ("plus bas habituel %s (%d j)"):format(money(usual), usualDays)) end
+  if usual and d.action ~= "PNJ" and not d.variant then fact(usualSrc, ("plus bas habituel %s (%d j)"):format(money(usual), usualDays)) end
   if vendor > 0 and d.action ~= "PNJ" then fact("jeu", "PNJ " .. money(vendor)) end
   if d.craft then fact(d.craft.src or "jeu", (d.craft.to == "HV" and "objet fabriqué : " or "") .. d.craft.why) end
   local _, listed = mine(id)
@@ -688,6 +724,7 @@ local function compute(id, n)
 
   d.value = (d.unit or 0) * ((d.action == "Fabriquer" or d.suspect) and d.qty or n)
   if d.action == "Fabriquer" and d.alt then d.value = d.value + (d.alt.unit or 0) * (n - d.qty) end
+  if d.variant then d.value = d.unit * d.qty + (d.rest and d.rest.unit * d.rest.n or 0) end
   return d
 end
 
@@ -699,8 +736,11 @@ function Decide.For(id, n)
   if cacheVer ~= ns.dataVersion then cache, cacheVer = {}, ns.dataVersion end
   local key = id * 10000 + math.min(n, 9999)
   local d = cache[key]
-  if d == nil then
+  -- équipement à suffixe : la décision dépend aussi des variantes que tu as
+  local bags = ns.Bags and ns.Bags.Suffixes(id) and ns.bagVersion
+  if d == nil or (d and bags and d.bagV ~= bags) then
     d = compute(id, n) or false
+    if d then d.bagV = bags end
     cache[key] = d
   end
   return d or nil
